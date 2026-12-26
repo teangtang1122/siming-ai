@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json as json_module
+import re
 import uuid
 import zlib
 from datetime import datetime
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..core.db_helpers import get_project_or_404
 from ..core.exceptions import NotFoundError, ValidationError
+from ..core.legacy_env import get_compatible_env
 from ..database.models import (
     Chapter,
     Character,
@@ -25,7 +27,21 @@ from ..database.models import (
 )
 from ..database.query_filters import current_worldbuilding_clause
 
-EXPORT_ROOT = Path(__file__).resolve().parents[3] / "artifacts" / "exports"
+
+def export_root() -> Path:
+    home = get_compatible_env("SIMING_HOME")
+    if home:
+        root = Path(home).expanduser() / "exports"
+    else:
+        root = Path(__file__).resolve().parents[3] / "artifacts" / "exports"
+    root.mkdir(parents=True, exist_ok=True)
+    return root.resolve()
+
+
+def _safe_export_title(title: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(title or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ._-")
+    return cleaned[:50].strip(" ._-") or "export"
 
 def _build_chapter_text(chapter: Chapter) -> str:
     return f"{'=' * 60}\n{chapter.title}\n{'=' * 60}\n\n{chapter.content or ''}\n\n"
@@ -156,7 +172,7 @@ def _generate_export_content(
 ) -> tuple[str, str]:
     """Generate export content. Returns (filename, content)."""
     project = get_project_or_404(db, project_id)
-    safe_title = project.title.replace("/", "_").replace("\\", "_")[:50]
+    safe_title = _safe_export_title(project.title)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{safe_title}_{timestamp}.txt"
     selected_chapter_ids = chapter_ids or []
@@ -207,7 +223,7 @@ def _generate_docx(
 ) -> tuple[str, io.BytesIO]:
     """Generate a Word (.docx) document. Returns (filename, BytesIO buffer)."""
     project = get_project_or_404(db, project_id)
-    safe_title = project.title.replace("/", "_").replace("\\", "_")[:50]
+    safe_title = _safe_export_title(project.title)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{safe_title}_{timestamp}.docx"
     selected_chapter_ids = chapter_ids or []
@@ -364,7 +380,7 @@ def _generate_pdf(
 ) -> tuple[str, io.BytesIO]:
     """Generate a PDF document with Chinese text (CID font, UTF-16BE). Returns (filename, BytesIO buffer)."""
     project = get_project_or_404(db, project_id)
-    safe_title = project.title.replace("/", "_").replace("\\", "_")[:50]
+    safe_title = _safe_export_title(project.title)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{safe_title}_{timestamp}.pdf"
 
@@ -394,12 +410,19 @@ def _generate_pdf(
     y_start = page_h - margin_t
     max_line_w = page_w - margin_l - margin_r
 
-    # Build CID font with Identity-H encoding for Unicode
+    # Build Type0 CID font with UniGB-UTF16-H encoding for UTF-16BE Chinese text
+    font_desc_obj = add_obj(
+        b"<</Type /FontDescriptor /FontName /STSong-Light /Flags 4 "
+        b"/FontBBox [-250 -250 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -120 "
+        b"/CapHeight 700 /StemV 80>>"
+    )
     cid_font_obj = add_obj(
-        b"<</Type /Font /Subtype /Type0 /BaseFont /MS-Gothic /Encoding /Identity-H "
-        b"/DescendantFonts [<</Type /Font /Subtype /CIDFontType2 "
-        b"/BaseFont /MS-Gothic /CIDSystemInfo <</Registry (Adobe) /Ordering (Identity) /Supplement 0>> "
-        b"/DW 1000 /W [0 [600]]>>]>>"
+        b"<</Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UTF16-H "
+        b"/DescendantFonts [<</Type /Font /Subtype /CIDFontType0 "
+        b"/BaseFont /STSong-Light "
+        b"/CIDSystemInfo <</Registry (Adobe) /Ordering (GB1) /Supplement 4>> "
+        b"/FontDescriptor " + f"{font_desc_obj} 0 R ".encode()
+        + b"/DW 1000>>]>>"
     )
 
     pages_content: list[tuple[bytes, bytes]] = []  # (content_stream, resources_dict)
@@ -407,16 +430,6 @@ def _generate_pdf(
     current_y = y_start
 
     all_lines = txt_content.split("\n")
-
-    def estimate_line_width(text: str) -> float:
-        """Rough width estimate: CJK chars ~2x Latin chars."""
-        w = 0.0
-        for ch in text:
-            if '一' <= ch <= '鿿' or '　' <= ch <= '〿' or '＀' <= ch <= '￯':
-                w += font_size * 1.0
-            else:
-                w += font_size * 0.5
-        return w
 
     def wrap_line(text: str, max_w: float) -> list[str]:
         if not text:
@@ -481,7 +494,7 @@ def _generate_pdf(
     catalog_id = add_obj(f"<</Type /Catalog /Pages {pages_id} 0 R>>".encode())
 
     buf = io.BytesIO()
-    buf.write(b"%PDF-1.4\n")
+    buf.write(b"%PDF-1.5\n")
     buf.write(b"%\x80\x80\x80\x80\n")
 
     current_offset = buf.tell()
@@ -552,7 +565,7 @@ def _store_export_file(
     output_directory: str | None = None,
 ) -> dict:
     file_id = str(uuid.uuid4())
-    project_dir = EXPORT_ROOT / project_id
+    project_dir = export_root() / project_id
     project_dir.mkdir(parents=True, exist_ok=True)
 
     suffix = Path(filename).suffix or f".{export_format}"
@@ -588,7 +601,7 @@ def _load_export_metadata(project_id: str, file_id: str) -> dict:
     except ValueError:
         raise NotFoundError("导出文件不存在")
 
-    metadata_path = EXPORT_ROOT / project_id / f"{file_id}.json"
+    metadata_path = export_root() / project_id / f"{file_id}.json"
     if not metadata_path.exists():
         raise NotFoundError("导出文件不存在")
     return json_module.loads(metadata_path.read_text(encoding="utf-8"))

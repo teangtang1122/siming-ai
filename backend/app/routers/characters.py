@@ -621,6 +621,9 @@ def batch_confirm_change_logs(
                     f"确认角色变化：{log.change_type}",
                     source_chapter_id=log.chapter_id,
                 )
+    else:
+        for log in logs:
+            workspace.delete(log)
 
     for changed_character_id in changed_character_ids:
         command.queue(

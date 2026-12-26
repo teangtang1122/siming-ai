@@ -52,11 +52,11 @@ class QwenAdapter(BaseAdapter):
             ))
             if tools:
                 kwargs["tools"] = tools
-            tool_choice = provider_tool_choice(
-                self.base_url or self.DEFAULT_BASE_URL, "chat_completions", tool_choice,
-            )
-            if tool_choice is not None:
-                kwargs["tool_choice"] = tool_choice
+                tool_choice = provider_tool_choice(
+                    self.base_url or self.DEFAULT_BASE_URL, "chat_completions", tool_choice,
+                )
+                if tool_choice is not None:
+                    kwargs["tool_choice"] = tool_choice
             provider_body = provider_extra_body(
                 extra_body, self.base_url or self.DEFAULT_BASE_URL, text_only=not tools,
             )
@@ -118,12 +118,16 @@ class QwenAdapter(BaseAdapter):
             stream = await client.chat.completions.create(**provider_request_kwargs(kwargs, self.base_url or self.DEFAULT_BASE_URL, "chat_completions"))
             async for chunk in stream:
                 yield ""
-                finish_reason = getattr(chunk.choices[0], "finish_reason", None)
+                choices = getattr(chunk, "choices", None)
+                if not choices:
+                    continue
+                finish_reason = getattr(choices[0], "finish_reason", None)
                 if finish_reason:
                     self.last_stream_finish_reason = str(finish_reason)
-                delta = chunk.choices[0].delta.content
-                if delta:
-                    yield delta
+                delta = getattr(choices[0], "delta", None)
+                content = getattr(delta, "content", None) if delta is not None else None
+                if content:
+                    yield content
             self.last_stream_finish_reason = self.last_stream_finish_reason or "incomplete"
         except AuthenticationError as e:
             raise LLMError(f"通义千问 API Key 无效: {e}")
@@ -159,11 +163,11 @@ class QwenAdapter(BaseAdapter):
             ))
             if tools:
                 kwargs["tools"] = tools
-            tool_choice = provider_tool_choice(
-                self.base_url or self.DEFAULT_BASE_URL, "chat_completions", tool_choice,
-            )
-            if tool_choice is not None:
-                kwargs["tool_choice"] = tool_choice
+                tool_choice = provider_tool_choice(
+                    self.base_url or self.DEFAULT_BASE_URL, "chat_completions", tool_choice,
+                )
+                if tool_choice is not None:
+                    kwargs["tool_choice"] = tool_choice
             provider_body = provider_extra_body(
                 extra_body, self.base_url or self.DEFAULT_BASE_URL, text_only=not tools,
             )
@@ -176,8 +180,6 @@ class QwenAdapter(BaseAdapter):
             usage = None
             reasoning_buffer = ""
             async for chunk in stream:
-                delta = chunk.choices[0].delta
-                finish_reason = chunk.choices[0].finish_reason or finish_reason
                 if getattr(chunk, 'usage', None):
                     u = chunk.usage
                     if isinstance(u, dict):
@@ -192,6 +194,13 @@ class QwenAdapter(BaseAdapter):
                             "completion_tokens": getattr(u, 'completion_tokens', 0),
                             "total_tokens": getattr(u, 'total_tokens', 0),
                         }
+                choices = getattr(chunk, "choices", None)
+                if not choices:
+                    continue
+                delta = getattr(choices[0], "delta", None)
+                finish_reason = getattr(choices[0], "finish_reason", None) or finish_reason
+                if delta is None:
+                    continue
                 if delta.content:
                     yield {"type": "content_delta", "delta": delta.content}
                 reasoning = message_reasoning_content(delta)

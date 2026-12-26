@@ -49,7 +49,7 @@ function CatalogingSidebar({
             <Card
               key={item.id}
               size="small"
-              style={{ marginBottom: 8, borderColor: activeJob?.id === item.id ? '#1677ff' : undefined }}
+              style={{ marginBottom: 8, borderColor: activeJob?.id === item.id ? 'var(--ant-color-primary)' : undefined }}
             >
               <Space direction="vertical" style={{ width: '100%' }}>
                 <Space style={{ display: 'flex', justifyContent: 'space-between' }}>

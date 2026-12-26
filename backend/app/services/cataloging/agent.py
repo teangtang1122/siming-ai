@@ -131,6 +131,7 @@ def _selection_context(
         "chapter_link": 1,
         "scene_outline_replace": 1,
     }
+    choices = [choice for choice in choices if limits.get(choice, 1) > 0]
     return choices, {
         "outline_update_chapter": [linked.id] if linked is not None else [],
         "outline_update_section": sections,
@@ -177,12 +178,17 @@ def cataloging_agent_tool_schemas(
             )
         )
         if selected_type == "scene_outline_replace" and scene_candidate_ids is not None:
-            candidate_array["items"]["properties"]["expected_candidate_ids"] = {
+            expected_ids_schema: dict[str, Any] = {
                 "type": "array", "uniqueItems": True,
                 "minItems": len(scene_candidate_ids), "maxItems": len(scene_candidate_ids),
-                "items": {"type": "string", "enum": scene_candidate_ids},
+                "items": (
+                    {"type": "string", "enum": scene_candidate_ids}
+                    if scene_candidate_ids
+                    else {"type": "string"}
+                ),
                 "description": "逐项复制当前待提交场景候选 ID；不是正式大纲 ID。",
             }
+            candidate_array["items"]["properties"]["expected_candidate_ids"] = expected_ids_schema
         candidate_array["description"] = (
             f"本步骤只提交 {item_type} 类型；同类可一次或分批提交，格式保持到你重新选择类型。"
         )
@@ -350,6 +356,29 @@ def _cataloging_step_contract(
     ), selected_type
 
 
+def _next_cataloging_failure_count(
+    failures: int,
+    name: str,
+    arguments: dict[str, Any],
+    result: dict[str, Any],
+) -> int:
+    data = result.get("data") or {}
+    is_save_tool = name == "save_external_cataloging_candidates"
+    finalize_requested = bool(arguments.get("finalize")) if is_save_tool else False
+    rejected_any = bool(arguments.get("reject_candidate_ids")) if is_save_tool else False
+    duplicates_skipped = int(data.get("duplicates_skipped") or 0)
+    candidates_saved = int(data.get("candidates_saved") or 0)
+    has_errors = result.get("status") != "ok" or bool(data.get("candidate_errors"))
+    missing_on_finalize = finalize_requested and bool(data.get("missing_required_items"))
+    bad = has_errors or missing_on_finalize
+    made_progress = candidates_saved > 0 or (
+        is_save_tool and not has_errors and (rejected_any or duplicates_skipped > 0)
+    )
+    if made_progress:
+        return 0
+    return failures + 1 if bad else failures
+
+
 async def run_cataloging_agent(
     db: Session,
     job: CatalogingJob,
@@ -461,18 +490,7 @@ async def run_cataloging_agent(
                 selected_type = arguments["types"][0]
 
             data = result.get("data") or {}
-            bad = (
-                result.get("status") != "ok"
-                or bool(data.get("candidate_errors"))
-                or bool(data.get("missing_required_items"))
-            )
-            # A retained invalid record must not exhaust the correction budget
-            # while the model is successfully repairing other records in batches.
-            made_progress = int(data.get("candidates_saved") or 0) > 0
-            if made_progress:
-                failures = 0
-            elif bad:
-                failures += 1
+            failures = _next_cataloging_failure_count(failures, name, arguments, result)
             messages.append(
                 {
                     "role": "tool",

@@ -55,6 +55,7 @@ data class MobileUiState(
     val notice: String? = null,
     val pairing: VerifiedPairing? = null,
     val pairingStatus: String? = null,
+    val assistantProjectId: String? = null,
     val assistantOutput: String = "",
     val assistantReasoning: String = "",
     val assistantActivity: String = "",
@@ -72,6 +73,7 @@ data class MobileUiState(
     val pendingChapterDraft: MobilePendingChapterDraft? = null,
     val pendingOutlineDraft: MobilePendingOutlineDraft? = null,
     val pendingAssistantRequest: String? = null,
+    val pendingAssistantRequestProjectId: String? = null,
     val directApi: DirectApiSummary? = null,
     val directApiProfiles: List<DirectApiSummary> = emptyList(),
     val directApiTaskProfiles: Map<String, String> = emptyMap(),
@@ -988,6 +990,7 @@ private fun updateCatalogingProgress(
                 )
                 if (refreshWarning == null) onCreated(result.projectId)
             } catch (error: Exception) {
+                uiState.value = uiState.value.copy(busy = false, activity = "")
                 showError(error)
             }
         }
@@ -1067,21 +1070,31 @@ private fun updateCatalogingProgress(
         }
         val payload = buildJsonObject {
             basePayload?.forEach { (key, value) -> put(key, value) }
+            if (entityType == "foreshadowing") {
+                if (basePayload?.get("dedupe_key") == null && fields["dedupe_key"] == null) {
+                    put("dedupe_key", "mobile-$id")
+                }
+                if (basePayload?.get("source") == null && fields["source"] == null) {
+                    put("source", "manual")
+                }
+            }
+            if (entityType == "governance") {
+                if (basePayload?.get("dedupe_key") == null && fields["dedupe_key"] == null) {
+                    put("dedupe_key", "mobile-$id")
+                }
+                if (basePayload?.get("source") == null && fields["source"] == null) {
+                    put("source", "manual")
+                }
+                if (basePayload?.get("debt_type") == null && fields["debt_type"] == null) {
+                    put("debt_type", "promise")
+                }
+            }
             put("_record_type", recordType)
             put("id", id)
             if (entityType in setOf("chapter", "outline", "character", "world", "foreshadowing", "governance")) {
                 put("project_id", projectId)
             }
             fields.forEach { (key, value) -> putAny(key, value) }
-            if (entityType == "foreshadowing" && fields["dedupe_key"] == null) {
-                put("dedupe_key", "mobile-$id")
-                put("source", "manual")
-            }
-            if (entityType == "governance" && fields["dedupe_key"] == null) {
-                put("dedupe_key", "mobile-$id")
-                put("source", "manual")
-                put("debt_type", "promise")
-            }
         }
         return repository.saveEntity(projectId, entityType, id, payload)
     }
@@ -1112,7 +1125,10 @@ private fun updateCatalogingProgress(
         val liveTurnId = UUID.randomUUID().toString()
         assistantJob = viewModelScope.launch {
             assistantCancelRequested = false
+            val switchingProject = uiState.value.assistantProjectId != null &&
+                uiState.value.assistantProjectId != projectId
             uiState.value = uiState.value.copy(
+                assistantProjectId = projectId,
                 assistantRunning = true,
                 assistantLiveTurnId = liveTurnId,
                 assistantCurrentPrompt = prompt,
@@ -1120,6 +1136,8 @@ private fun updateCatalogingProgress(
                 assistantOutput = "",
                 assistantReasoning = "",
                 assistantActivity = "正在加载与 PC 同源的工作区流程…",
+                assistantConversationId = if (switchingProject) null else uiState.value.assistantConversationId,
+                assistantMessages = if (switchingProject) emptyList() else uiState.value.assistantMessages,
                 assistantRunId = null,
                 assistantOperationId = null,
                 assistantToolLog = emptyList(),
@@ -1255,9 +1273,10 @@ private fun updateCatalogingProgress(
                 "正在向服务器取消任务；不会写入未提交的章节…"
             },
         )
+        val targetProjectId = uiState.value.assistantProjectId ?: projectId
         if (!runId.isNullOrBlank()) {
             viewModelScope.launch {
-                runCatching { repository.cancelAssistantRun(projectId, runId) }
+                runCatching { repository.cancelAssistantRun(targetProjectId, runId) }
                     .onSuccess {
                         job.cancel(CancellationException("用户取消手机工作区任务"))
                     }
@@ -1445,6 +1464,7 @@ private fun updateCatalogingProgress(
                     activity = "",
                     pendingOutlineDraft = null,
                     pendingAssistantRequest = result.nextAuthorMessage,
+                    pendingAssistantRequestProjectId = if (result.nextAuthorMessage != null) draft.projectId else null,
                     notice = if (result.nextAuthorMessage != null) {
                         "大纲已确认；将以新的作者请求发起写章"
                     } else {
@@ -1472,6 +1492,7 @@ private fun updateCatalogingProgress(
                     activity = "",
                     pendingOutlineDraft = null,
                     pendingAssistantRequest = request,
+                    pendingAssistantRequestProjectId = draft.projectId,
                     notice = "旧草稿已丢弃；将以新的作者请求重新规划",
                 )
                 onRequested()
@@ -1500,15 +1521,40 @@ private fun updateCatalogingProgress(
         }
     }
 
-    fun takePendingAssistantRequest(): String? {
-        val request = uiState.value.pendingAssistantRequest
-        if (request != null) uiState.value = uiState.value.copy(pendingAssistantRequest = null)
+    fun takePendingAssistantRequest(projectId: String): String? {
+        val current = uiState.value
+        val request = current.pendingAssistantRequest
+        if (request == null) return null
+        if (current.pendingAssistantRequestProjectId != null && current.pendingAssistantRequestProjectId != projectId) {
+            return null
+        }
+        uiState.value = current.copy(
+            pendingAssistantRequest = null,
+            pendingAssistantRequestProjectId = null,
+        )
         return request
     }
 
     fun refreshAssistantConversations(projectId: String, selectCurrent: Boolean = false, modelRoute: AssistantModelRoute = AssistantModelRoute.MobileKey) {
         if (uiState.value.assistantRunning) return
         val request = ++assistantHistoryRequest
+        val switchingProject = uiState.value.assistantProjectId != projectId
+        if (switchingProject) {
+            uiState.value = uiState.value.copy(
+                assistantProjectId = projectId,
+                assistantConversations = emptyList(),
+                assistantConversationId = null,
+                assistantMessages = emptyList(),
+                assistantContextState = null,
+                assistantLiveTurnId = null,
+                assistantCurrentPrompt = "",
+                assistantCurrentStartedAt = "",
+                assistantOutput = "",
+                assistantReasoning = "",
+                assistantActivity = "",
+                assistantToolLog = emptyList(),
+            )
+        }
         viewModelScope.launch {
             runCatching { repository.assistantConversations(projectId, modelRoute) }
                 .onSuccess { conversations ->
@@ -1519,9 +1565,19 @@ private fun updateCatalogingProgress(
                         selectCurrent -> conversations.firstOrNull()?.id
                         else -> null
                     }
+                    val keepSameConversation = selected != null && selected == current && !switchingProject
                     uiState.value = uiState.value.copy(
+                        assistantProjectId = projectId,
                         assistantConversations = conversations,
                         assistantConversationId = selected,
+                        assistantMessages = if (keepSameConversation) uiState.value.assistantMessages else emptyList(),
+                        assistantContextState = if (keepSameConversation) uiState.value.assistantContextState else null,
+                        assistantLiveTurnId = if (keepSameConversation) uiState.value.assistantLiveTurnId else null,
+                        assistantCurrentPrompt = if (keepSameConversation) uiState.value.assistantCurrentPrompt else "",
+                        assistantCurrentStartedAt = if (keepSameConversation) uiState.value.assistantCurrentStartedAt else "",
+                        assistantOutput = if (keepSameConversation) uiState.value.assistantOutput else "",
+                        assistantReasoning = if (keepSameConversation) uiState.value.assistantReasoning else "",
+                        assistantToolLog = if (keepSameConversation) uiState.value.assistantToolLog else emptyList(),
                     )
                     if (selected != null) loadAssistantConversation(projectId, selected)
                 }
@@ -1742,7 +1798,7 @@ private fun updateCatalogingProgress(
                 val conversation = event["conversation"] as? JsonObject
                 AssistantEventUpdate(conversationId = conversation?.get("id")?.jsonPrimitive?.contentOrNull)
             }
-            "conversation_context" -> {
+            "conversation_context", "conversation_checkpoint" -> {
                 val data = event["data"] as? JsonObject
                 val state = event["context_state"] as? JsonObject
                     ?: data?.get("context_state") as? JsonObject
@@ -1792,6 +1848,17 @@ private fun updateCatalogingProgress(
                 activity = "模型准备调用：${tool ?: "工作区工具"}",
                 toolLog = "准备调用：${tool ?: "工作区工具"}",
             )
+            "tool_result_batch_rejected" -> {
+                val rejectedDetail = (event["result"] as? JsonObject)
+                    ?.get("detail")?.jsonPrimitive?.contentOrNull
+                    ?: detail
+                    ?: message
+                    ?: "工具参数校验未通过，正在自动修正"
+                AssistantEventUpdate(
+                    activity = rejectedDetail,
+                    toolLog = "${tool ?: "tool_batch"}：$rejectedDetail",
+                )
+            }
             "tool", "search_result", "write_result" -> AssistantEventUpdate(
                 activity = detail ?: message ?: tool?.let { "$it 已执行" } ?: "工作区工具已执行",
                 toolLog = detail ?: message ?: tool?.let { "$it 已执行" },

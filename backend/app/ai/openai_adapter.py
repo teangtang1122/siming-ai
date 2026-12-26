@@ -378,20 +378,47 @@ class OpenAIAdapter(BaseAdapter):
         tool_choice: str | dict | None = None,
         stream: bool = False,
     ) -> dict:
+        provider_body = provider_extra_body(
+            extra_body, self.base_url, "responses", text_only=not tools,
+        )
+        text_config: dict | None = None
+        if isinstance(provider_body, dict) and "response_format" in provider_body:
+            provider_body = dict(provider_body)
+            raw_format = provider_body.pop("response_format")
+            if isinstance(raw_format, dict):
+                fmt_type = raw_format.get("type")
+                if fmt_type == "json_schema" and isinstance(raw_format.get("json_schema"), dict):
+                    js = raw_format["json_schema"]
+                    text_config = {
+                        "format": {
+                            "type": "json_schema",
+                            "name": js.get("name") or "structured_output",
+                            "schema": js.get("schema") or {},
+                            "strict": bool(js.get("strict", True)),
+                        }
+                    }
+                elif fmt_type == "json_object":
+                    text_config = {"format": {"type": "json_object"}}
+            if not provider_body:
+                provider_body = None
+        effective_tool_choice = (
+            _responses_tool_choice(
+                provider_tool_choice(self.base_url, "responses", tool_choice),
+            )
+            if tools
+            else None
+        )
         kwargs = compact_openai_kwargs({
             "model": model,
             "input": _responses_input(messages),
             "max_output_tokens": max_tokens,
             "tools": _responses_tools(tools),
-            "tool_choice": _responses_tool_choice(
-                provider_tool_choice(self.base_url, "responses", tool_choice),
-            ),
+            "tool_choice": effective_tool_choice,
+            "text": text_config,
             "include": ["reasoning.encrypted_content"] if tools else None,
             "store": False,
             "stream": True if stream else None,
-            "extra_body": provider_extra_body(
-                extra_body, self.base_url, "responses", text_only=not tools,
-            ),
+            "extra_body": provider_body,
         })
         return provider_request_kwargs(kwargs, self.base_url, "responses")
 
@@ -528,10 +555,13 @@ class OpenAIAdapter(BaseAdapter):
             if event_type in {"response.completed", "response.incomplete"}:
                 response = getattr(event, "response", None)
                 completed = True
+                incomplete_details = getattr(response, "incomplete_details", None)
+                incomplete_reason = getattr(incomplete_details, "reason", None)
                 yield {
                     "type": "done",
                     "finish_reason": str(
-                        getattr(response, "status", None)
+                        incomplete_reason
+                        or getattr(response, "status", None)
                         or ("incomplete" if event_type == "response.incomplete" else "completed")
                     ),
                     "usage": _responses_usage(response),
@@ -575,9 +605,9 @@ class OpenAIAdapter(BaseAdapter):
             ))
             if tools:
                 kwargs["tools"] = tools
-            tool_choice = provider_tool_choice(self.base_url, "chat_completions", tool_choice)
-            if tool_choice is not None:
-                kwargs["tool_choice"] = tool_choice
+                tool_choice = provider_tool_choice(self.base_url, "chat_completions", tool_choice)
+                if tool_choice is not None:
+                    kwargs["tool_choice"] = tool_choice
             provider_body = provider_extra_body(extra_body, self.base_url, text_only=not tools)
             if provider_body:
                 kwargs["extra_body"] = provider_body
@@ -707,9 +737,9 @@ class OpenAIAdapter(BaseAdapter):
             ))
             if tools:
                 kwargs["tools"] = tools
-            tool_choice = provider_tool_choice(self.base_url, "chat_completions", tool_choice)
-            if tool_choice is not None:
-                kwargs["tool_choice"] = tool_choice
+                tool_choice = provider_tool_choice(self.base_url, "chat_completions", tool_choice)
+                if tool_choice is not None:
+                    kwargs["tool_choice"] = tool_choice
             provider_body = provider_extra_body(extra_body, self.base_url, text_only=not tools)
             if provider_body:
                 kwargs["extra_body"] = provider_body

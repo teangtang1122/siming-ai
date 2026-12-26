@@ -327,12 +327,22 @@ internal class MobileDirectCheckpointGenerator(
                     "历史整理结构或引用校验失败：${error.message}",
                 )
                 repairUsed = true
-                requestPrompt = listOf(prompt,
+                val fullRepairPrompt = listOf(prompt,
                     "上一次输出未通过校验；只修复结构与引用，不得丢弃有效事项。",
                     mobileCanonicalJson(buildJsonObject {
                         put("validation_error", error.message.orEmpty().take(1_000))
                         put("invalid_output", raw)
                     })).joinToString("\n")
+                requestPrompt = if (runCatching { requireCheckpointPromptFits(fullRepairPrompt, output) }.isSuccess) {
+                    fullRepairPrompt
+                } else {
+                    listOf(prompt,
+                        "上一次输出未通过校验；只修复结构与引用，不得丢弃有效事项。",
+                        mobileCanonicalJson(buildJsonObject {
+                            put("validation_error", error.message.orEmpty().take(1_000))
+                            put("invalid_output", raw.take(1_000) + if (raw.length > 1_000) "..." else "")
+                        })).joinToString("\n")
+                }
                 requireCheckpointPromptFits(requestPrompt, output)
             }
         }
@@ -364,11 +374,19 @@ internal class MobileDirectCheckpointGenerator(
             "prior_author_quote_states 必须完整且仅引用全部 previous active author quotes"
         }
         expected.forEach { (identity, quote) ->
-            require(decisions.getValue(identity).quoteSha256 == quote.quoteSha256) {
+            val decision = decisions.getValue(identity)
+            require(decision.quoteSha256.isBlank() || decision.quoteSha256 == quote.quoteSha256) {
                 "prior author quote hash 与已验证作者原话不一致"
             }
         }
-        return draft
+        val normalizedPrior = draft.priorAuthorQuoteStates.map { state ->
+            val identity = Triple(state.messageId, state.startChar, state.endChar)
+            val authority = expected[identity]
+            if (state.quoteSha256.isBlank() && authority != null) {
+                state.copy(quoteSha256 = authority.quoteSha256)
+            } else state
+        }
+        return draft.copy(priorAuthorQuoteStates = normalizedPrior)
     }
 
     fun promptFits(request: MobileCheckpointGenerationRequest): Boolean = runCatching {
@@ -480,71 +498,91 @@ internal class MobileDirectCheckpointGenerator(
         })
     }
 
-    private fun parseCheckpointDraft(raw: String): MobileCheckpointSemanticDraft {
-        val cleaned = raw.trim().let { value ->
-            when {
-                value.startsWith("```json") && value.endsWith("```") -> value.substring(7, value.length - 3).trim()
-                value.startsWith("```") && value.endsWith("```") -> value.substring(3, value.length - 3).trim()
-                else -> value
+    private fun extractJsonObjectText(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val fenceRegex = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+        if (trimmed.startsWith("```")) {
+            fenceRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim()?.let { inner ->
+                if (runCatching { JSON.parseToJsonElement(inner) as? JsonObject }.getOrNull() != null) return inner
             }
         }
+        if (runCatching { JSON.parseToJsonElement(trimmed) as? JsonObject }.getOrNull() != null) return trimmed
+        fenceRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim()?.let { inner ->
+            if (runCatching { JSON.parseToJsonElement(inner) as? JsonObject }.getOrNull() != null) return inner
+        }
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        return if (start != -1 && end > start) trimmed.substring(start, end + 1).trim() else trimmed
+    }
+
+    private fun parseCheckpointDraft(raw: String): MobileCheckpointSemanticDraft {
+        val cleaned = extractJsonObjectText(raw)
         val root = runCatching { JSON.parseToJsonElement(cleaned) as? JsonObject }.getOrNull()
             ?: error("checkpoint 输出必须是 JSON 对象")
-        require(root.keys == setOf(
-            "schema",
-            "semantic_navigation",
-            "author_quote_positions",
-            "prior_author_quote_states",
-        )) {
-            "checkpoint 输出字段不符合固定 Schema"
+        require("semantic_navigation" in root) {
+            "checkpoint 输出缺少 semantic_navigation"
         }
-        require(root.stringValue("schema") == CHECKPOINT_NAVIGATION_SCHEMA) {
+        val schemaValue = (root["schema"] as? JsonPrimitive)?.contentOrNull
+        require(schemaValue == null || schemaValue == CHECKPOINT_NAVIGATION_SCHEMA) {
             "checkpoint navigation schema 不受支持"
         }
-        val navigation = root.objectValue("semantic_navigation")
-        require(navigation.keys == setOf("authority", *NAVIGATION_FIELDS.toTypedArray())) {
-            "semantic_navigation 字段不完整"
-        }
-        require(navigation.stringValue("authority") == MobileConversationCheckpoint.NON_AUTHORITATIVE) {
+        val rawNavigation = root["semantic_navigation"] as? JsonObject
+            ?: error("semantic_navigation 必须是对象")
+        val authority = (rawNavigation["authority"] as? JsonPrimitive)?.contentOrNull
+        require(authority == null || authority == MobileConversationCheckpoint.NON_AUTHORITATIVE) {
             "semantic_navigation 不得声明权威性"
         }
-        NAVIGATION_FIELDS.forEach { field ->
-            val values = navigation[field] as? JsonArray ?: error("$field 必须是字符串数组")
-            require(values.size <= 24 && values.all { item ->
-                val text = (item as? JsonPrimitive)?.contentOrNull
-                !text.isNullOrBlank() && text.length <= 1_000
-            }) { "$field 包含无效文本" }
-        }
-        val rawQuotes = root["author_quote_positions"] as? JsonArray
-            ?: error("author_quote_positions 必须是数组")
-        val seen = mutableSetOf<Triple<String, Int, Int>>()
-        val quotes = rawQuotes.map { value ->
-            val quote = value as? JsonObject ?: error("author quote position 必须是对象")
-            require(quote.keys == setOf("message_id", "start_char", "end_char", "purpose")) {
-                "author quote position 字段无效"
+        val normalizedNavigation = buildJsonObject {
+            put("authority", MobileConversationCheckpoint.NON_AUTHORITATIVE)
+            NAVIGATION_FIELDS.forEach { field ->
+                val rawField = rawNavigation[field]
+                val values = when (rawField) {
+                    null, is JsonNull -> JsonArray(emptyList())
+                    is JsonArray -> rawField
+                    else -> error("$field 必须是字符串数组")
+                }
+                val cleanedItems = values.take(24).mapNotNull { item ->
+                    val text = (item as? JsonPrimitive)?.contentOrNull
+                        ?: error("$field 包含无效文本")
+                    val trimmed = text.trim()
+                    if (trimmed.isEmpty()) null else JsonPrimitive(trimmed.take(1_000))
+                }
+                put(field, JsonArray(cleanedItems))
             }
+        }
+        val rawQuotesElement = root["author_quote_positions"]
+        val rawQuotes = when (rawQuotesElement) {
+            null, is JsonNull -> JsonArray(emptyList())
+            is JsonArray -> rawQuotesElement
+            else -> error("author_quote_positions 必须是数组")
+        }
+        val seen = mutableSetOf<Triple<String, Int, Int>>()
+        val quotes = rawQuotes.mapNotNull { value ->
+            val quote = value as? JsonObject ?: error("author quote position 必须是对象")
             val messageId = quote.stringValue("message_id")
             val start = (quote["start_char"] as? JsonPrimitive)?.intOrNull ?: error("start_char 无效")
             val end = (quote["end_char"] as? JsonPrimitive)?.intOrNull ?: error("end_char 无效")
-            val purpose = quote.stringValue("purpose")
-            require(messageId.isNotBlank() && start >= 0 && end > start && PURPOSE.matches(purpose)) {
+            val purpose = ((quote["purpose"] as? JsonPrimitive)?.contentOrNull ?: "active_constraint").trim()
+            require(messageId.isNotBlank() && start >= 0 && end > start && purpose.isNotEmpty() && purpose.length <= 64) {
                 "author quote position 值无效"
             }
-            require(seen.add(Triple(messageId, start, end))) { "author quote position 重复" }
+            if (!seen.add(Triple(messageId, start, end))) return@mapNotNull null
             MobileCheckpointQuoteSelection(messageId, start, end, purpose)
         }
-        val rawPriorStates = root["prior_author_quote_states"] as? JsonArray
-            ?: error("prior_author_quote_states 必须是数组")
+        val rawPriorElement = root["prior_author_quote_states"]
+        val rawPriorStates = when (rawPriorElement) {
+            null, is JsonNull -> JsonArray(emptyList())
+            is JsonArray -> rawPriorElement
+            else -> error("prior_author_quote_states 必须是数组")
+        }
         val priorSeen = mutableSetOf<Triple<String, Int, Int>>()
         val priorStates = rawPriorStates.map { value ->
             val state = value as? JsonObject ?: error("prior author quote state 必须是对象")
-            require(state.keys == setOf(
-                "message_id", "start_char", "end_char", "quote_sha256", "status",
-            )) { "prior author quote state 字段无效" }
             val messageId = state.stringValue("message_id")
             val start = (state["start_char"] as? JsonPrimitive)?.intOrNull ?: error("start_char 无效")
             val end = (state["end_char"] as? JsonPrimitive)?.intOrNull ?: error("end_char 无效")
-            val quoteHash = state.stringValue("quote_sha256")
+            val quoteHash = ((state["quote_sha256"] as? JsonPrimitive)?.contentOrNull ?: "").trim().lowercase()
             val status = state.stringValue("status")
             val decision = MobilePriorAuthorQuoteDecision(
                 messageId = messageId,
@@ -556,7 +594,7 @@ internal class MobileDirectCheckpointGenerator(
             require(priorSeen.add(Triple(messageId, start, end))) { "prior author quote state 重复" }
             decision
         }
-        return MobileCheckpointSemanticDraft(navigation, quotes, priorStates)
+        return MobileCheckpointSemanticDraft(normalizedNavigation, quotes, priorStates)
     }
 
     companion object {

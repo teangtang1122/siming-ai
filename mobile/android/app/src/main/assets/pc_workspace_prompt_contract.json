@@ -9001,7 +9001,7 @@
     "stage_contracts": {
       "world_style": "保留 writing_style/world_tone/story_structure/pacing/style_rules/forbidden_patterns/worldbuilding/display_groups 字段；writing_style、world_tone、story_structure、pacing 必须各自是非空字符串，不得返回对象或数组；worldbuilding 使用司命六维分类。",
       "characters": "返回 characters 数组和 relationships 数组。每个角色必须含 name、role_type（主角固定为 protagonist，其余为 supporting）和 goal；并保留年龄、外貌、位置、状态，以及 profile 的 core_motivation、inner_lack、core_belief、public_persona、hidden_persona、reveal_chapter、moral_taboo、voice、action_habit、trauma_trigger。不得把 characters 改成以人名为键的对象。",
-      "locations": "返回 entries 数组和 relations 数组，不得重复实体或关系。entries 中每条对象必须含 title、dimension、content；地点 dimension 固定为 geography，势力 dimension 固定为 factions，不能省略或改用 type/entity_type。关系必须含 source_title、target_title、relation_type、description、metadata。",
+      "locations": "返回 entries 数组和 relations 数组，不得重复实体或关系。entries 中每条对象必须含 title、dimension、content；地点 dimension 固定为 geography，势力 dimension 固定为 factions，不能省略或改用 type/entity_type。关系必须含 source_title、target_title、relation_type、description、metadata；其中 source_title 和 target_title 必须与本阶段 entries[].title 逐字完全一致，不能使用简称、括号变体或未在 entries 中列出的名称。",
       "macro_outline": "返回 story_overview、core_conflict、ending_direction、target_chapters、volumes、stage_plan；每卷必须含 title、start_chapter、end_chapter、summary；只做全书宏观结构，不展开全部章节。",
       "opening_outline": "返回顶层 chapters、sections 数组。完整阶段恰好包含第1至3章；每章包含 client_id、chapter_number（正整数）、title、summary、volume_id。volume_id 从上下文 volume_index 中选择真实卷 ID，chapter_number 必须位于该卷章节范围内。每章和每个场景在顶层提供 character_ids 数组，从 character_index 逐字选择本会话角色 ID；无已建档人物时明确写 []。characters 是展示用人物描述，不能代替 character_ids 绑定。每章有2至6个场景，场景只放在顶层 sections，用 parent_client_id 引用章节 client_id；每个场景包含 client_id、parent_client_id、title、summary 及 metadata.scene_number/purpose/location/timeline/pov_character/characters/entry_state/exit_state/emotional_residue/unresolved_actions；scene_number 在每章内从1连续编号。所有 client_id 唯一，修订时保留原 ID。章节和场景的 summary 必须为非空可读细纲正文，交代事件推进、选择、代价与结果，不能只把内容放进 goal/key_events/chapter_hook 等补充字段。不返回 parent_index、parent_title 或 chapter 内的 sections/scene_outline。单实体修订只返回目标集合的对象；其引用仍须指向真实上游 ID。",
       "final_review": "返回 ready（布尔值）、blocking（阻塞问题字符串数组）、warnings（提醒字符串数组）、counts；其中 characters/worldbuilding/chapters/sections 分别是实际角色、世界设定、开篇章纲、场景条目数，计划总章数放 target_chapters。只根据证据审阅，不擅自删改上游内容。"
@@ -10865,5 +10865,5 @@
       }
     }
   },
-  "source_sha256": "c2f5f90fbeee4873b2b74d54fa1c5fc97f7474d614ec1ed51bbb18778a0ace22"
+  "source_sha256": "7a4669991c26a1e91279aeda3811217f01c257ebc5697a3ffebbc65a85e10c8e"
 }

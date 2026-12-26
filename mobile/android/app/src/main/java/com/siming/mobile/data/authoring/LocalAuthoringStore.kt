@@ -222,6 +222,12 @@ internal class LocalAuthoringStore(private val database: SimingDatabase) {
                 if (JsonArray(links) != p["linked_characters"] || JsonArray(characters) != p["characters"]) {
                     put(projectId, "outline", candidate.entityId, JsonObject(p + mapOf("linked_characters" to JsonArray(links), "characters" to JsonArray(characters))), true)
                 }
+            else if (type == "world" && candidate.entityType == "chapter") {
+                val worlds = (p["worldbuilding_ids"] as? JsonArray).orEmpty()
+                    .filter { (it as? JsonPrimitive)?.contentOrNull != id }
+                if (JsonArray(worlds) != p["worldbuilding_ids"]) {
+                    put(projectId, "chapter", candidate.entityId, JsonObject(p + ("worldbuilding_ids" to JsonArray(worlds))), true)
+                }
             } else if (type == "chapter") {
                 val detached = p.toMutableMap()
                 for (field in listOf("chapter_id", "source_chapter_id", "target_chapter_id", "resolved_chapter_id", "last_seen_chapter_id", "last_updated_chapter_id")) {

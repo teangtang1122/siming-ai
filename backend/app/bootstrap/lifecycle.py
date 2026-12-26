@@ -85,6 +85,8 @@ def _run_legacy_startup_recovery() -> None:
     )
     from ..services.cataloging.job_control import reconcile_cataloging_operation_projections
     from ..services.cataloging.launcher import mark_interrupted_cataloging_jobs
+    from ..services.context_rebuild_recovery import mark_interrupted_context_rebuilds
+    from ..services.deconstruct.orchestrator import mark_interrupted_deconstruct_reports
     from ..services.novel_creation_imports import mark_interrupted_material_imports
     from ..services.novel_creation_runs import mark_interrupted_novel_creation_runs
     from ..services.operation_runtime import mark_interrupted_operations
@@ -106,6 +108,8 @@ def _run_legacy_startup_recovery() -> None:
         # interrupted process.
         mark_interrupted_cataloging_jobs(uow.session)
         reconcile_cataloging_operation_projections(uow.session)
+        mark_interrupted_context_rebuilds(uow.session)
+        mark_interrupted_deconstruct_reports(uow.session)
         mark_interrupted_operations(uow.session)
         SqlAlchemySystemConversationStore(uow.session).interrupt_running_messages()
         uow.commit()

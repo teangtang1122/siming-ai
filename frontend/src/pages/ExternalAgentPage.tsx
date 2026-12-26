@@ -252,7 +252,7 @@ function ExternalAgentPage({ embedded = false }: ExternalAgentPageProps = {}) {
         <Paragraph>
           MCP 服务器通过 stdio 传输运行。在 Claude Desktop 或 Cursor 中配置：
         </Paragraph>
-        <pre style={{ background: '#f5f5f5', padding: 12, borderRadius: 4, fontSize: 13 }}>
+        <pre style={{ background: 'var(--ant-color-fill-quaternary)', padding: 12, borderRadius: 4, fontSize: 13 }}>
 {`{
   "mcpServers": {
     "siming": {

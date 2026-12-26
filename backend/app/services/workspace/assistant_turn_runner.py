@@ -187,6 +187,7 @@ class WorkspaceAssistantTurnRunner:
             yield state.event({"type": "complete", "data": self._finalize(state)})
             yield state.event("[DONE]")
         except WorkspaceTurnSuperseded:
+            db.rollback()
             yield state.event(
                 {
                     "type": "superseded",
@@ -510,7 +511,7 @@ class WorkspaceAssistantTurnRunner:
         native = WorkspaceNativeTurn(state, self.gateway, self.registry)
         direct = WorkspaceDirectMcpTurn(state, self.gateway)
         iteration = 1
-        while True:
+        while iteration <= 32:
             state.loop_action = "next"
             system_prompt, schemas, tool_choice = self._iteration_contract(state)
             yield state.event(
@@ -556,6 +557,7 @@ class WorkspaceAssistantTurnRunner:
             if state.loop_action == "break":
                 return
             iteration += 1
+        raise LLMError("作品助手本轮推理步骤已达上限（32 步），已保留当前进度，请继续发送指令。")
 
     async def _run_final_synthesis(
         self,

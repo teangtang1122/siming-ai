@@ -107,7 +107,10 @@ private fun CreationFormField(
                 CreationFormObject(value, path, enabled, inputs, onChange = onChange, onError = onError)
             }
         }
-        value is JsonArray && value.isNotEmpty() && value.all { it is JsonPrimitive && it.isString } -> {
+        value is JsonArray && (
+            (value.isNotEmpty() && value.all { it is JsonPrimitive && it.isString }) ||
+                (value.isEmpty() && path in inputs)
+            ) -> {
             val text = inputs[path] ?: value.joinToString("\n") { it.jsonPrimitive.content }
             OutlinedTextField(text, { next ->
                 inputs[path] = next

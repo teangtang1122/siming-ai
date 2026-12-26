@@ -170,7 +170,10 @@ def _parse_txt(raw: bytes) -> str:
 
 def _parse_docx(raw: bytes) -> str:
     buf = io.BytesIO(raw)
-    doc = DocxDocument(buf)
+    try:
+        doc = DocxDocument(buf)
+    except Exception as exc:
+        raise ValidationError("无法解析 .docx 文件，请确认文件未损坏且为标准 Word 文档") from exc
     paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
     return "\n\n".join(paragraphs)
 
@@ -383,22 +386,29 @@ async def _llm_correct_split_group(
 
 
 def _merge_chunked_splits(results: list[dict]) -> tuple[list[dict], int]:
-    merged: list[dict] = []
     failed_blocks = 0
-    by_range: dict[tuple[int, int], dict] = {}
+    candidates: list[dict] = []
     for result in sorted(results, key=lambda item: item["block_index"]):
         if result.get("failed"):
             failed_blocks += 1
         for split in result.get("splits", []):
-            key = (split["start_char"], split["end_char"])
-            existing = by_range.get(key)
-            if existing is None or (existing.get("needs_review") and not split.get("needs_review")):
-                by_range[key] = split
+            if split["end_char"] > split["start_char"]:
+                candidates.append(split)
 
-    for split in by_range.values():
-        if split["end_char"] > split["start_char"]:
-            merged.append(split)
-    merged.sort(key=lambda item: item["start_char"])
+    candidates.sort(key=lambda item: (item["start_char"], item["end_char"]))
+    merged: list[dict] = []
+    for split in candidates:
+        if merged:
+            prev = merged[-1]
+            overlap = min(prev["end_char"], split["end_char"]) - max(
+                prev["start_char"], split["start_char"]
+            )
+            min_len = min(prev["end_char"] - prev["start_char"], split["end_char"] - split["start_char"])
+            if overlap > 0 and overlap * 2 >= min_len:
+                if prev.get("needs_review") and not split.get("needs_review"):
+                    merged[-1] = split
+                continue
+        merged.append(split)
     return merged, failed_blocks
 
 
@@ -412,9 +422,13 @@ async def _llm_correct_splits_chunked(
     groups = _split_candidate_groups(candidates)
     if not groups:
         return None, 0
-    results = await asyncio.gather(
-        *[_llm_correct_split_group(text, group, model) for group in groups]
-    )
+    semaphore = asyncio.Semaphore(4)
+
+    async def _bounded(group: dict) -> dict:
+        async with semaphore:
+            return await _llm_correct_split_group(text, group, model)
+
+    results = await asyncio.gather(*[_bounded(group) for group in groups])
     merged, failed_blocks = _merge_chunked_splits(results)
     return (merged or None), failed_blocks
 

@@ -11,6 +11,7 @@ import {
   Space,
   Spin,
   Tag,
+  Tooltip,
   Typography,
   Upload,
   message,
@@ -414,12 +415,16 @@ function DashboardPage() {
           <Button icon={<FileZipOutlined />} size="large" onClick={openPackageImport}>
             导入司命项目包
           </Button>
-          <Button icon={<PlusOutlined />} size="large" onClick={() => openCreateModal()}>
-            直接创建
-          </Button>
-          <Button type="primary" icon={<RocketOutlined />} size="large" onClick={openNovelCreation}>
-            创建新作品
-          </Button>
+          <Tooltip title="直接创建空白作品，不经过 AI 引导立项">
+            <Button icon={<PlusOutlined />} size="large" onClick={() => openCreateModal()}>
+              直接创建
+            </Button>
+          </Tooltip>
+          <Tooltip title="通过 AI 对话一步步完成题材、设定与大纲立项">
+            <Button type="primary" icon={<RocketOutlined />} size="large" onClick={openNovelCreation}>
+              创建新作品
+            </Button>
+          </Tooltip>
         </Space>
       </header>
 

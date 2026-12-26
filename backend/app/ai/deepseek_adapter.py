@@ -54,13 +54,17 @@ class DeepSeekAdapter(OpenAIAdapter):
         model = canonical_model_name(self.provider_name, model)
         kwargs = compact_openai_kwargs(dict(model=model, messages=messages, temperature=temperature, max_tokens=max_tokens))
         provider_body = provider_extra_body(extra_body, self.base_url, text_only=not tools)
+        if isinstance(provider_body, dict):
+            raw_format = provider_body.get("response_format")
+            if isinstance(raw_format, dict) and raw_format.get("type") == "json_schema":
+                provider_body = {**provider_body, "response_format": {"type": "json_object"}}
         if provider_body:
             kwargs["extra_body"] = provider_body
         if tools:
             kwargs["tools"] = tools
-        tool_choice = provider_tool_choice(self.base_url, "chat_completions", tool_choice)
-        if tool_choice is not None:
-            kwargs["tool_choice"] = tool_choice
+            tool_choice = provider_tool_choice(self.base_url, "chat_completions", tool_choice)
+            if tool_choice is not None:
+                kwargs["tool_choice"] = tool_choice
         try:
             response = await client.chat.completions.create(**provider_request_kwargs(kwargs, self.base_url, "chat_completions"))
             choice = response.choices[0]
@@ -176,13 +180,17 @@ class DeepSeekAdapter(OpenAIAdapter):
         model = canonical_model_name(self.provider_name, model)
         kwargs = compact_openai_kwargs(dict(model=model, messages=messages, temperature=temperature, max_tokens=max_tokens, stream=True))
         provider_body = provider_extra_body(extra_body, self.base_url, text_only=not tools)
+        if isinstance(provider_body, dict):
+            raw_format = provider_body.get("response_format")
+            if isinstance(raw_format, dict) and raw_format.get("type") == "json_schema":
+                provider_body = {**provider_body, "response_format": {"type": "json_object"}}
         if provider_body:
             kwargs["extra_body"] = provider_body
         if tools:
             kwargs["tools"] = tools
-        tool_choice = provider_tool_choice(self.base_url, "chat_completions", tool_choice)
-        if tool_choice is not None:
-            kwargs["tool_choice"] = tool_choice
+            tool_choice = provider_tool_choice(self.base_url, "chat_completions", tool_choice)
+            if tool_choice is not None:
+                kwargs["tool_choice"] = tool_choice
         try:
             stream = await client.chat.completions.create(**provider_request_kwargs(kwargs, self.base_url, "chat_completions"))
             tool_call_buffers: dict[int, dict] = {}

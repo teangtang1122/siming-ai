@@ -515,7 +515,7 @@ class GatewayService(GatewayTokenMixin):
             seed_id = (
                 "seed-"
                 + hashlib.sha256(
-                    f"{project_id}:{spec.entity_type}:{entity_id}:{digest}".encode()
+                    f"{project_id}:{spec.entity_type}:{entity_id}:{base_revision}:{digest}".encode()
                 ).hexdigest()[:48]
             )
             result = self._apply_mutation(
@@ -548,7 +548,7 @@ class GatewayService(GatewayTokenMixin):
             seed_id = (
                 "seed-"
                 + hashlib.sha256(
-                    f"{project_id}:{state.entity_type}:{state.entity_id}:deleted".encode()
+                    f"{project_id}:{state.entity_type}:{state.entity_id}:{state.revision}:deleted".encode()
                 ).hexdigest()[:48]
             )
             result = self._apply_mutation(
@@ -715,6 +715,20 @@ class GatewayService(GatewayTokenMixin):
                 )
                 continue
             results.append(self._apply_mutation(mutation, device_id=device_id))
+        touched_projects = {
+            mutation.project_id
+            for mutation, result in zip(mutations, results, strict=True)
+            if result.status == "applied"
+        }
+        if touched_projects:
+            from ....services.gateway_legacy_replication import enqueue_gateway_project_sync
+
+            for touched_project_id in sorted(touched_projects):
+                enqueue_gateway_project_sync(
+                    self.db,
+                    touched_project_id,
+                    source="gateway_sync",
+                )
         commit_session(self.db)
         return SyncPushResponse(cursor=self._current_cursor(), results=results)
 
@@ -872,6 +886,14 @@ class GatewayService(GatewayTokenMixin):
             "applied_revision": applied_revision,
             "resolved_by_device_id": device_id,
         }
+        if request.choice != "server":
+            from ....services.gateway_legacy_replication import enqueue_gateway_project_sync
+
+            enqueue_gateway_project_sync(
+                self.db,
+                conflict.project_id,
+                source="gateway_conflict_resolve",
+            )
         commit_session(self.db)
         return self._conflict_view(conflict)
 

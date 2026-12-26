@@ -18,11 +18,13 @@ import com.siming.mobile.data.agent.mobileCanonicalJson
 import com.siming.mobile.data.agent.mobileConversationContextStatePayload
 import com.siming.mobile.data.agent.persistRejectedMobileNativeToolBatch
 import com.siming.mobile.data.agent.providerMessages
+import com.siming.mobile.data.agent.rejectMobileInvalidToolArgumentsBatch
 import com.siming.mobile.data.agent.rejectMobileUnopenedToolBatch
 import com.siming.mobile.data.network.DirectAgentTurn
 import com.siming.mobile.data.network.DirectAgentToolCall
 import com.siming.mobile.data.network.DirectApiClient
 import com.siming.mobile.data.network.DirectApiConfig
+import com.siming.mobile.data.network.DirectToolArgumentsException
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -129,6 +131,7 @@ internal class MobileCreationConversationAgent(
         var iteration = 0
         var consecutiveCapacityRejections = 0
         var nativeToolNameRejections = 0
+        var nativeToolArgumentRejections = 0
         var activeCategories = emptyList<String>()
         var categorySelected = false
         var successfulWriteCount = 0
@@ -221,14 +224,68 @@ internal class MobileCreationConversationAgent(
                 currentUserMessageId = prepared.rendered.currentUserMessageId,
                 checkpointMessageId = prepared.rendered.checkpointMessageId,
             )
-            val turn = directApi.streamAgentTurn(
-                config = config,
-                messages = providerMessages(prepared.rendered.messages),
-                tools = scopedTools,
-                toolChoice = requestToolChoice,
-                maxOutputTokens = 6_000,
-                temperature = 0.25,
-            )
+            val turn = try {
+                directApi.streamAgentTurn(
+                    config = config,
+                    messages = providerMessages(prepared.rendered.messages),
+                    tools = scopedTools,
+                    toolChoice = requestToolChoice,
+                    maxOutputTokens = 6_000,
+                    temperature = 0.25,
+                )
+            } catch (error: DirectToolArgumentsException) {
+                if (deliveredTransactions.isNotEmpty()) {
+                    val consumed = conversationStore.markDeliveredToolTransactionsConsumed(
+                        projectId = storageId,
+                        turnContext = turnContext,
+                    )
+                    deliveredTransactions.clear()
+                    deliveredTransactions += consumed.activeTransactions
+                    executionLedger.clear()
+                    executionLedger += consumed.executionLedger
+                    currentConversation = conversationStore.snapshot(storageId, turnContext.conversationId)
+                        ?: error("立项工具事务消费状态保存后会话丢失")
+                }
+                val offeredNames = scopedTools.mapNotNull { rawSchema ->
+                    ((rawSchema as? JsonObject)?.get("function") as? JsonObject)?.string("name")
+                        ?.takeIf(String::isNotBlank)
+                }.toSet()
+                nativeToolArgumentRejections += 1
+                val rejection = rejectMobileInvalidToolArgumentsBatch(
+                    error = error,
+                    offeredToolNames = offeredNames,
+                    requestBudget = prepared.budget,
+                    rejectionCount = nativeToolArgumentRejections,
+                    idPrefix = "creation-tool",
+                )
+                persistRejectedMobileNativeToolBatch(
+                    conversationStore = conversationStore,
+                    projectId = storageId,
+                    turnContext = turnContext,
+                    transaction = rejection.transaction,
+                    recoveryFits = rejection.recoveryFits,
+                    terminalError = rejection.failure,
+                ) { runtime ->
+                    deliveredTransactions.clear()
+                    deliveredTransactions += runtime.activeTransactions
+                    turnProtocolMessages += rejection.transaction.nativeMessages()
+                    toolResults += rejection.results
+                    onProgress(
+                        CreationAgentProgressEvent(
+                            type = "status",
+                            message = "模型返回的工具参数 JSON 格式有误，本批次未执行，此前进度已保留；" +
+                                if (rejection.recoveryFits) {
+                                    "正在让模型自动修正（$nativeToolArgumentRejections/2）"
+                                } else {
+                                    "自动修正已停止。"
+                                },
+                            status = "warning",
+                        ),
+                    )
+                }
+                iteration += 1
+                continue
+            }
             if (deliveredTransactions.isNotEmpty()) {
                 val consumed = conversationStore.markDeliveredToolTransactionsConsumed(
                     projectId = storageId,
@@ -571,15 +628,23 @@ internal class MobileCreationConversationAgent(
         }
         if (finalReply.isBlank() && toolResults.isNotEmpty() && createdProjectId == null) {
             for (attempt in replyDiagnostics.size until contract.maxReplyAttempts) {
+                val protocolLeakRetry = replyDiagnostics.any { raw ->
+                    (raw as? JsonObject)?.string("reason") in setOf("tool_protocol_text", "unexpected_tool_calls")
+                }
                 onProgress(CreationAgentProgressEvent(
                     type = "model_step_started",
                     message = "正在根据真实执行结果整理回复…",
                     data = buildJsonObject { put("phase", "summary"); put("attempt", attempt + 1) },
                 ))
+                val receiptNote = if (protocolLeakRetry) {
+                    val compact = JsonArray(toolResults.takeLast(6)).toString().take(4_000)
+                    "\n[VERIFIED_TURN_SUMMARY_RECEIPTS]\n$compact"
+                } else ""
                 val summarySystem = contract.systemPrompt(source.string("id")) +
                     "\n\n[SERVER_RUNTIME_INSTRUCTION]\n" +
                     contract.replyInstruction +
-                    (if (replyDiagnostics.isNotEmpty()) contract.replyRepairInstruction else "") + "\n" +
+                    (if (replyDiagnostics.isNotEmpty()) contract.replyRepairInstruction else "") +
+                    receiptNote + "\n" +
                     "[/SERVER_RUNTIME_INSTRUCTION]"
                 val prepared = conversationContextRuntime.prepare(
                     resultJsonBytes = { tool, _ -> creationDeclaredResultBytes(tool) },
@@ -592,9 +657,9 @@ internal class MobileCreationConversationAgent(
                     scopedTools = JsonArray(emptyList()),
                     taskType = DirectApiConfig.TASK_PLANNING,
                     maxOutputTokens = 1_200,
-                    temperature = 0.2,
+                    temperature = if (protocolLeakRetry) 0.35 else 0.2,
                     currentTurnLedger = executionLedger,
-                    pendingTransactions = deliveredTransactions,
+                    pendingTransactions = if (protocolLeakRetry) emptyList() else deliveredTransactions,
                 )
                 currentConversation = prepared.conversation
                 MobileToolProtocolValidator.validate(
@@ -610,7 +675,7 @@ internal class MobileCreationConversationAgent(
                         messages = providerMessages(prepared.rendered.messages),
                         tools = JsonArray(emptyList()),
                         maxOutputTokens = 1_200,
-                        temperature = 0.2,
+                        temperature = if (protocolLeakRetry) 0.35 else 0.2,
                     )
                 } catch (error: CancellationException) {
                     throw error

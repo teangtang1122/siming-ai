@@ -51,6 +51,7 @@ export function Composer({
           disabled={generating || disabled}
           onKeyDown={(event) => {
             if (disabled) return
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
               onSend()

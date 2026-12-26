@@ -11,13 +11,13 @@ from ..core.exceptions import NotFoundError, ValidationError
 from ..core.response import ApiResponse
 from ..database.session import get_db
 from ..services.export_service import (
-    EXPORT_ROOT,
     _generate_docx,
     _generate_export_content,
     _generate_pdf,
     _load_export_metadata,
     _ordered_chapters,
     _store_export_file,
+    export_root,
 )
 
 router = APIRouter(tags=["export"])
@@ -126,7 +126,7 @@ def export_project(
 def download_export(project_id: str, file_id: str):
     """Download a generated export file by file_id."""
     metadata = _load_export_metadata(project_id, file_id)
-    file_path = EXPORT_ROOT / project_id / metadata["stored_filename"]
+    file_path = export_root() / project_id / metadata["stored_filename"]
     if not file_path.exists():
         raise NotFoundError("导出文件不存在")
     return FileResponse(

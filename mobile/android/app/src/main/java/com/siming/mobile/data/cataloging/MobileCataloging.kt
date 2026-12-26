@@ -217,10 +217,16 @@ internal class MobileCataloging(
                         }
                         else -> error("没有可执行的建档工具：${call.name}")
                     }
-                    val bad = data.objects("candidate_errors").isNotEmpty() || data.strings("missing_required_items").isNotEmpty()
+                    val isSaveTool = call.name == "save_external_cataloging_candidates"
+                    val finalizeRequested = isSaveTool && args["finalize"] == JsonPrimitive(true)
+                    val rejectedAny = isSaveTool && args.strings("reject_candidate_ids").isNotEmpty()
+                    val hasCandidateErrors = data.objects("candidate_errors").isNotEmpty()
+                    val hasMissingOnFinalize = finalizeRequested && data.strings("missing_required_items").isNotEmpty()
+                    val bad = hasCandidateErrors || hasMissingOnFinalize
+                    val madeProgress = data.number("candidates_saved") > 0 || (isSaveTool && !bad && rejectedAny)
                     failures = when {
-                        data.number("candidates_saved") > 0 -> 0
-                        bad || data.strings("missing_required_items").isNotEmpty() -> failures + 1
+                        madeProgress -> 0
+                        bad -> failures + 1
                         else -> failures
                     }
                     buildJsonObject { put("tool", call.name); put("status", if (bad) "error" else "ok"); put("data", data) }
@@ -287,7 +293,12 @@ internal class MobileCataloging(
     private suspend fun commit(job: LocalCatalogingRun, plan: CatalogingPlan) = database.withTransaction {
         checkActive(job)
         val current = catalogRecords(job.projectId, dao.projectSnapshot(job.projectId))
-        check(catalogingFingerprint(current) == job.sourceFingerprint) { "建档期间正文或故事资料已变化；未写入过期计划，请重试" }
+        val referencedScope = referencedRecordKeys(job.chapterId, plan)
+        val snapshotScope = plan.records.filter { (it.recordType to it.id) in referencedScope }
+        val currentScope = current.filter { (it.recordType to it.id) in referencedScope }
+        check(catalogingFingerprint(currentScope) == catalogingFingerprint(snapshotScope)) {
+            "建档期间本章正文或引用的故事资料已变化；未写入过期计划，请重试"
+        }
         val changes = CatalogingProjection(plan, job.id, Instant.now().toString()).apply()
         changes.upserts.forEach { row ->
             val key = ReplicaEntity.key(job.projectId, row.entityType, row.id)
@@ -301,6 +312,41 @@ internal class MobileCataloging(
             dao.entity(key)?.let { dao.saveEntity(it.copy(operation = "delete", payloadJson = null, contentHash = catalogingHash("null"), dirty = true)) }
         }
         dao.saveCatalogingRun(job.copy(status = "completed", changesJson = changes.toJson().toString(), syncState = "pending", updatedAt = Instant.now().toString()))
+    }
+
+    private fun referencedRecordKeys(chapterId: String, plan: CatalogingPlan): Set<Pair<String, String>> {
+        val keys = mutableSetOf("chapter" to chapterId)
+        val linkedOutlineId = plan.chapter.text("outline_node_id")
+        if (linkedOutlineId.isNotBlank()) {
+            keys += "outline_node" to linkedOutlineId
+            plan.records.filter {
+                it.recordType == "outline_node" && it.payload.text("parent_id") == linkedOutlineId
+            }.forEach { keys += "outline_node" to it.id }
+        }
+        plan.candidates.forEach { candidate ->
+            val payload = candidate.payload
+            when (candidate.kind) {
+                "chapter_summary" -> {
+                    payload.objects("character_bindings")
+                        .filter { it.text("decision") == "existing" }
+                        .forEach { keys += "character" to it.text("id") }
+                    payload.objects("worldbuilding_bindings")
+                        .filter { it.text("decision") == "existing" }
+                        .forEach { keys += "world_entry" to it.text("id") }
+                }
+                "outline_create", "outline_update" -> {
+                    payload.text("id").takeIf(String::isNotBlank)?.let { keys += "outline_node" to it }
+                    payload.text("parent_id").takeIf(String::isNotBlank)?.let { keys += "outline_node" to it }
+                }
+                "character_update", "character_state_update", "character_timeline" -> {
+                    payload.text("id").takeIf(String::isNotBlank)?.let { keys += "character" to it }
+                }
+                "worldbuilding_update", "worldbuilding_timeline" -> {
+                    payload.text("id").takeIf(String::isNotBlank)?.let { keys += "world_entry" to it }
+                }
+            }
+        }
+        return keys
     }
 
     private fun archive(records: List<CatalogRecord>, args: JsonObject): JsonObject {

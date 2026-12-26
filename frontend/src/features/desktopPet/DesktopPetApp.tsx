@@ -607,7 +607,11 @@ export default function DesktopPetApp() {
 
   const moveCharacterDrag = (event: PointerEvent) => {
     const session = dragSession.current
-    if (!session || session.pointerId !== event.pointerId || !(event.buttons & 1)) return
+    if (!session || session.pointerId !== event.pointerId) return
+    if (!(event.buttons & 1)) {
+      finishCharacterPointer(event, false)
+      return
+    }
     petRef.current?.lookAt(event.clientX, event.clientY)
     session.latestScreenX = event.screenX
     session.latestScreenY = event.screenY

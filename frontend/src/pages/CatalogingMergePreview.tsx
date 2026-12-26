@@ -163,7 +163,7 @@ function CatalogingMergePreview({
 
 function CharacterSnapshotBlock({ title, character }: { title: string; character?: CharacterSnapshot | null }) {
   return (
-    <div style={{ border: '1px solid #f0f0f0', borderRadius: 6, padding: 12, height: '100%' }}>
+    <div style={{ border: '1px solid var(--ant-color-border-secondary)', borderRadius: 6, padding: 12, height: '100%' }}>
       <Space direction="vertical" style={{ width: '100%' }} size={8}>
         <Space wrap>
           <Text strong>{title}</Text>

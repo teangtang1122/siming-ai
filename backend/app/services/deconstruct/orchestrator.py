@@ -48,6 +48,49 @@ def sse_event(event_type: str, data: dict | list) -> str:
     return f"data: {payload}\n\n"
 
 
+def _cancel_tasks(tasks: list[asyncio.Task]) -> None:
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+
+
+def _persist_deconstruct_cancelled(db, report, tasks: list[asyncio.Task], note: str) -> None:
+    _cancel_tasks(tasks)
+    if not report:
+        return
+    try:
+        data = json.loads(report.report_data or "{}")
+        data.update({"status": "cancelled", "phase": "cancelled"})
+        append_log(data, note)
+        report.status = "cancelled"
+        report.report_data = json.dumps(data, ensure_ascii=False)
+        commit_session(db)
+    except Exception:
+        pass
+
+
+def mark_interrupted_deconstruct_reports(db) -> int:
+    """Mark deconstruct reports left processing across restart as failed/interrupted."""
+    stuck = (
+        db.query(DeconstructionReport)
+        .filter(DeconstructionReport.status.in_(["queued", "processing"]))
+        .all()
+    )
+    if not stuck:
+        return 0
+    for report in stuck:
+        try:
+            data = json.loads(report.report_data or "{}")
+        except Exception:
+            data = {}
+        data.update({"status": "failed", "phase": "interrupted", "error": "应用重启导致拆书任务中断，可重新运行失败分块或重新拆书"})
+        append_log(data, "应用重启导致拆书任务中断", "warning")
+        report.status = "failed"
+        report.report_data = json.dumps(data, ensure_ascii=False)
+    db.flush()
+    return len(stuck)
+
+
 async def stream_deconstruct(
     project_id: str,
     title: str,
@@ -66,6 +109,7 @@ async def stream_deconstruct(
     """Run the full Map-Reduce pipeline and yield SSE events."""
     db = SessionLocal()
     report = None
+    tasks: list[asyncio.Task] = []
     try:
         chunk_results_init = [
             {"index": i, "status": "pending", "summary": "", "characters": [], "events": [], "highlights": []}
@@ -294,24 +338,14 @@ async def stream_deconstruct(
             "completed_at": datetime.utcnow().isoformat(),
         }
         append_log(result, "自动合并完成，拆书报告已生成")
-        yield sse_event("reduce_complete", result)
-        yield sse_event("done", {})
-
         report.status = "completed"
         report.report_data = json.dumps(result, ensure_ascii=False)
         commit_session(db)
+        yield sse_event("reduce_complete", result)
+        yield sse_event("done", {})
 
     except asyncio.CancelledError:
-        if report:
-            try:
-                progress_data = json.loads(report.report_data or "{}")
-                progress_data["status"] = "processing"
-                progress_data["phase"] = "cancelled"
-                append_log(progress_data, "客户端断开连接，任务中断")
-                report.report_data = json.dumps(progress_data, ensure_ascii=False)
-                commit_session(db)
-            except Exception:
-                pass
+        _persist_deconstruct_cancelled(db, report, tasks, "客户端断开连接，任务中断")
     except Exception as exc:
         traceback.print_exc()
         yield sse_event("error", {"message": str(exc)})
@@ -326,6 +360,7 @@ async def stream_deconstruct(
             except Exception:
                 pass
     finally:
+        _cancel_tasks(tasks)
         db.close()
 
 
@@ -336,6 +371,8 @@ async def stream_rerun_failed_chunks(
 ) -> AsyncGenerator[str, None]:
     """Rerun only failed map chunks, then merge with successful existing chunks."""
     db = SessionLocal()
+    report = None
+    tasks: list[asyncio.Task] = []
     try:
         project = get_project_or_404(db, project_id)
         report = get_report_or_404(db, project_id, report_id)
@@ -344,10 +381,7 @@ async def stream_rerun_failed_chunks(
         total_words = int(data.get("total_words") or sum(len(chunk) for chunk in chunks))
         title = data.get("title") or report.source_filename or project.title
         options = data.get("options") or module_options_from_payload(payload)
-        options["characters"] = False
-        options["outline"] = False
-        options["worldbuilding"] = False
-        options["analysis_mode"] = analysis_mode_from_payload(payload)
+        options.update({"characters": False, "outline": False, "worldbuilding": False, "analysis_mode": analysis_mode_from_payload(payload)})
         if payload.map_model or payload.reduce_model or payload.model:
             map_model, reduce_model = models_from_payload(payload)
         else:
@@ -356,17 +390,11 @@ async def stream_rerun_failed_chunks(
         map_concurrency = map_concurrency_from_payload(payload)
         if not payload.map_concurrency and data.get("map_concurrency"):
             map_concurrency = max(1, min(int(data.get("map_concurrency")), MAX_MAP_CONCURRENCY))
-
-        map_results = data.get("raw_map_results")
-        if not isinstance(map_results, list):
-            map_results = []
-        while len(map_results) < len(chunks):
-            map_results.append({"_error": "missing_result"})
-        map_results = map_results[:len(chunks)]
-
-        chunk_results = data.get("chunk_results")
-        if not isinstance(chunk_results, list):
-            chunk_results = [summarize_chunk_result(result, index) for index, result in enumerate(map_results)]
+        map_results = list(data.get("raw_map_results") or [])[:len(chunks)]
+        map_results.extend({"_error": "missing_result"} for _ in range(len(chunks) - len(map_results)))
+        chunk_results = data.get("chunk_results") if isinstance(data.get("chunk_results"), list) else [
+            summarize_chunk_result(result, index) for index, result in enumerate(map_results)
+        ]
         while len(chunk_results) < len(chunks):
             chunk_results.append({"index": len(chunk_results), "status": "pending"})
 
@@ -573,16 +601,19 @@ async def stream_rerun_failed_chunks(
             "completed_at": datetime.utcnow().isoformat(),
         }
         append_log(result, "失败分块重跑并自动合并完成")
-        yield sse_event("reduce_complete", result)
-        yield sse_event("done", {})
         report.status = "completed"
         report.report_data = json.dumps(result, ensure_ascii=False)
         commit_session(db)
+        yield sse_event("reduce_complete", result)
+        yield sse_event("done", {})
+    except asyncio.CancelledError:
+        _persist_deconstruct_cancelled(db, report, tasks, "客户端断开连接，重跑中断")
     except Exception as exc:
         traceback.print_exc()
         yield sse_event("error", {"message": str(exc)})
         yield sse_event("done", {})
     finally:
+        _cancel_tasks(tasks)
         db.close()
 
 

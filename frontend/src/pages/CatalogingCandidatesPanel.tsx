@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Collapse, Divider, Input, List, Select, Space, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Collapse, Divider, Input, List, Popconfirm, Select, Space, Tag, Typography } from 'antd'
 import { CheckOutlined, CloseOutlined, SaveOutlined } from '@ant-design/icons'
 import CatalogingCandidatePayloadEditor from './CatalogingCandidatePayloadEditor'
 import CatalogingMergePreview from './CatalogingMergePreview'
@@ -46,6 +46,9 @@ function CatalogingCandidatesPanel({
   onCandidateDraftChange,
   onCreateManualCandidate,
 }: CatalogingCandidatesPanelProps) {
+  const typeLabelMap = Object.fromEntries(catalogingCandidateTypeOptions.map((opt) => [opt.value, opt.label]))
+  const statusLabelMap = Object.fromEntries(catalogingCandidateStatusOptions.map((opt) => [opt.value, opt.label]))
+
   return (
     <>
       <Card title="候选写入项" size="small">
@@ -70,9 +73,18 @@ function CatalogingCandidatesPanel({
           <Button size="small" onClick={() => onBulkUpdateCandidates('approved')} disabled={!job || visibleCandidates.length === 0}>
             批量确认
           </Button>
-          <Button size="small" danger onClick={() => onBulkUpdateCandidates('rejected')} disabled={!job || visibleCandidates.length === 0}>
-            批量拒绝
-          </Button>
+          <Popconfirm
+            title="确认批量拒绝当前筛选出的候选写入项？"
+            okText="确认拒绝"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => onBulkUpdateCandidates('rejected')}
+            disabled={!job || visibleCandidates.length === 0}
+          >
+            <Button size="small" danger disabled={!job || visibleCandidates.length === 0}>
+              批量拒绝
+            </Button>
+          </Popconfirm>
         </Space>
 
         {job?.status === 'paused_on_failure' && (
@@ -109,8 +121,8 @@ function CatalogingCandidatesPanel({
               <Card size="small" style={{ width: '100%' }}>
                 <Space style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                   <Space wrap>
-                    <Tag>{item.item_type}</Tag>
-                    <Tag color={catalogingStatusColor[item.status] || 'default'}>{item.status}</Tag>
+                    <Tag>{typeLabelMap[item.item_type] || item.item_type}</Tag>
+                    <Tag color={catalogingStatusColor[item.status] || 'default'}>{statusLabelMap[item.status] || item.status}</Tag>
                     {item.target_name && <Text strong>{item.target_name}</Text>}
                     {typeof item.confidence === 'number' && <Text type="secondary">置信度 {Math.round(item.confidence * 100)}%</Text>}
                   </Space>
@@ -159,6 +171,7 @@ function CatalogingFactsList({ facts }: { facts: CatalogingFact[] }) {
   if (!facts.length) {
     return <Text type="secondary">当前章节没有单独保存的事实线索；融合建档会直接生成候选项。</Text>
   }
+
   return (
     <List
       size="small"

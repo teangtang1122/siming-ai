@@ -114,6 +114,8 @@ def handle_message(
     msg_id = msg.get("id")
     method = msg.get("method", "")
     params = msg.get("params", {})
+    if "id" not in msg:
+        return None
     managed_workspace = (
         permission_pack == "project_management" and bool(tool_category_state_file)
     )
@@ -121,23 +123,11 @@ def handle_message(
     if method == "initialize":
         return _handle_initialize(msg_id, params, expose_prompts=not managed_workspace)
     elif method == "tools/list":
-        return _handle_tools_list(
-            msg_id,
-            allowed_tiers,
-            permission_pack,
-            tool_category_state_file,
-        )
+        return _handle_tools_list(msg_id, allowed_tiers, permission_pack, tool_category_state_file)
     elif method == "tools/call":
         return _handle_tools_call(
-            msg_id,
-            params,
-            db,
-            project_id,
-            allowed_tiers,
-            permission_pack,
-            creation_session_id,
-            tool_category_state_file,
-            direct_mcp_lease_token,
+            msg_id, params, db, project_id, allowed_tiers, permission_pack,
+            creation_session_id, tool_category_state_file, direct_mcp_lease_token,
         )
     elif method == "prompts/list":
         if permission_pack == "creation_session" or managed_workspace:
@@ -1011,5 +1001,6 @@ def serve_stdio(
             tool_category_state_file=tool_category_state_file,
             direct_mcp_lease_token=direct_mcp_lease_token,
         )
-        stdout.write(response + "\n")
-        stdout.flush()
+        if response is not None:
+            stdout.write(response + "\n")
+            stdout.flush()

@@ -445,13 +445,15 @@ internal class MobileDirectConversationContextRuntime(
                 )
                 }
             } catch (error: CancellationException) {
-                runCatching {
-                    conversationStore.cancelCheckpoint(
-                        storageId,
-                        current.conversationId,
-                        pending.checkpoint.id,
-                        compressing.contextStateRevision,
-                    )
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching {
+                        conversationStore.cancelCheckpoint(
+                            storageId,
+                            current.conversationId,
+                            pending.checkpoint.id,
+                            compressing.contextStateRevision,
+                        )
+                    }
                 }
                 throw error
             } catch (error: Exception) {

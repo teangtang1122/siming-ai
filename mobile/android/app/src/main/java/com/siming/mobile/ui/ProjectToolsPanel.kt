@@ -122,16 +122,35 @@ internal fun ProjectToolsPanel(
                             Text(if (canCatalog) "为待建档章节建档" else "配置 API 或 Gateway 后可建档")
                         }
                     }
-                    runs.take(8).forEach { run ->
+                    val activeChapterIds = chapters.mapTo(mutableSetOf()) { it.entityId }
+                    val latestRuns = runs
+                        .filter { it.chapterId in activeChapterIds }
+                        .groupBy { it.chapterId }
+                        .values
+                        .map { group -> group.maxBy { it.updatedAt } }
+                    val failedChapterIds = latestRuns
+                        .filter { it.status in setOf("failed", "cancelled", "interrupted", "invalidated") }
+                        .map { it.chapterId }
+                        .distinct()
+                    if (failedChapterIds.isNotEmpty() && !ui.catalogingRunning) {
+                        OutlinedButton(
+                            onClick = { viewModel.startCataloging(project.projectId, failedChapterIds) },
+                            enabled = canCatalog,
+                        ) {
+                            Text("重试全部未完成章节（${failedChapterIds.size}）")
+                        }
+                    }
+                    latestRuns.forEach { run ->
                         val chapterTitle = chapters.firstOrNull { it.entityId == run.chapterId }?.text("title").orEmpty()
                         Text("$chapterTitle · " + when (run.status) {
                             "completed" -> "建档完成"
                             "running" -> "正在建档"
                             "cancelled" -> "已取消"
                             "interrupted" -> "上次建档已中断"
+                            "invalidated" -> "正文已修改，需重新建档"
                             else -> "建档失败"
                         }, style = MaterialTheme.typography.bodySmall)
-                        if (run.status in setOf("failed", "cancelled", "interrupted")) {
+                        if (run.status in setOf("failed", "cancelled", "interrupted", "invalidated")) {
                             TextButton(onClick = { viewModel.startCataloging(project.projectId, listOf(run.chapterId)) }, enabled = canCatalog && !ui.catalogingRunning) { Text("重试本章建档") }
                         }
                         run.error?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }

@@ -209,6 +209,19 @@ def validate_outline_target(
             raise ValueError("建档不能移动已绑定章节；parent_id 必须保留原父节点")
         if node_type == "section" and (linked is None or parent.id != linked.id):
             raise ValueError("场景大纲 parent_id 必须是本章大纲 ID")
+    elif create and node_type == "chapter" and node is None:
+        volumes = (
+            db.query(OutlineNode)
+            .filter(OutlineNode.project_id == chapter.project_id, OutlineNode.node_type == "volume")
+            .all()
+        )
+        if volumes:
+            defaults = [
+                volume for volume in volumes
+                if (volume.metadata_json or {}).get("source") == "cataloging_default_volume"
+            ]
+            if len(defaults) != 1:
+                raise ValueError("新章节尚未绑定大纲，请读取大纲索引并填写所属卷的真实 parent_id")
     return node, parent
 
 

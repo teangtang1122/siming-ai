@@ -8,6 +8,7 @@ import logging
 import re
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...database.models import Skill, SkillVersion
@@ -409,7 +410,11 @@ def update_skill(db: Session, project_id: str, skill_id: str, data: dict) -> dic
     if "enabled" in data and data["enabled"] is not None:
         skill.enabled = data["enabled"]
 
-    commit_session(db)
+    try:
+        commit_session(db)
+    except IntegrityError as exc:
+        db.rollback()
+        raise ValidationError("同名技能已存在，请使用不同的名称") from exc
     db.refresh(skill)
     after_snapshot = _snapshot_skill(skill)
     changed_fields = [
@@ -472,6 +477,7 @@ def reset_skill_to_builtin(db: Session, project_id: str, skill_id: str) -> dict:
     skill.system_prompt = builtin["system_prompt"]
     skill.trigger_examples = json.dumps(builtin["trigger_examples"], ensure_ascii=False)
     skill.recommended_tools = json.dumps(builtin["recommended_tools"], ensure_ascii=False)
+    skill.forbidden_tools = dump_json_list(builtin.get("forbidden_tools", []))
     skill.scope = builtin["scope"]
     skill.priority = builtin["priority"]
 
@@ -487,6 +493,7 @@ def reset_skill_to_builtin(db: Session, project_id: str, skill_id: str) -> dict:
             ("trigger_examples", "使用示例"),
             ("system_prompt", "系统提示词"),
             ("recommended_tools", "推荐工具"),
+            ("forbidden_tools", "禁用工具"),
             ("scope", "适用范围"),
             ("priority", "优先级"),
         )

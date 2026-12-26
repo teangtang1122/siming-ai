@@ -517,7 +517,7 @@ async def _run_direct_mcp_steps(
     observed_version = 0
     final_reply = ""
     try:
-        for iteration in count():
+        for iteration in range(24):
             prompt = _cli_mcp_system_prompt(
                 str(session.id),
                 model=model,
@@ -571,23 +571,15 @@ async def _run_direct_mcp_steps(
             )
             result = (
                 {"content": "", "tool_calls": []}
-                if controller_finished_step or write_boundary_event is not None
-                else await task
+                if controller_finished_step or write_boundary_event is not None else await task
             )
             _record_prompt_metric(
-                prompt_metrics,
-                iteration=iteration + 1,
-                phase="direct_mcp",
-                active_categories=active_categories,
-                messages=messages,
-                schemas=scoped_schemas,
-                result=result if not controller_finished_step else None,
+                prompt_metrics, iteration=iteration + 1, phase="direct_mcp",
+                active_categories=active_categories, messages=messages,
+                schemas=scoped_schemas, result=result if not controller_finished_step else None,
             )
             event_offset, _, boundary = await _drain_direct_mcp_events(
-                state_file,
-                event_offset,
-                on_event=on_event,
-                progress_events=progress_events,
+                state_file, event_offset, on_event=on_event, progress_events=progress_events,
             )
             write_boundary_event = boundary or write_boundary_event
             if write_boundary_event is not None:
@@ -622,6 +614,8 @@ async def _run_direct_mcp_steps(
                 )
             final_reply = str(result.get("content") or "").strip()
             break
+        else:
+            raise LLMError("立项本机 CLI 步骤已达上限（24 步），已停止重复循环。")
     except asyncio.CancelledError:
         _interrupt_new_cli_stage_runs(db, str(session.id), baseline_active_run_ids)
         raise

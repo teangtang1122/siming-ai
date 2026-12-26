@@ -162,6 +162,7 @@ internal fun PendingChapterDraftEditorScreen(
     var lastGeneratedContent by rememberSaveable(draft.draftId) { mutableStateOf(draft.content) }
     var showingFormalText by rememberSaveable(draft.draftId) { mutableStateOf(false) }
     var showDiscardDialog by rememberSaveable(draft.draftId) { mutableStateOf(false) }
+    var showCancelGeneratingDialog by rememberSaveable(draft.draftId) { mutableStateOf(false) }
     val saveState = chapterDraftSaveState(draft, title, online, busy, showingFormalText,
         directApiConfigured = viewModel.uiState.value.directApi != null)
 
@@ -176,8 +177,7 @@ internal fun PendingChapterDraftEditorScreen(
     val leaveEditor = {
         if (!busy) {
             if (draft.generating) {
-                viewModel.cancelAssistant(draft.projectId)
-                onBack()
+                showCancelGeneratingDialog = true
             } else {
                 viewModel.updatePendingChapterDraft(
                     draft,
@@ -189,6 +189,24 @@ internal fun PendingChapterDraftEditorScreen(
         }
     }
     BackHandler(onBack = leaveEditor)
+
+    if (showCancelGeneratingDialog) {
+        AlertDialog(
+            onDismissRequest = { showCancelGeneratingDialog = false },
+            title = { Text("停止正在生成的章节？") },
+            text = { Text("当前 AI 正在生成本章节，返回将中断生成。确认停止并返回吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCancelGeneratingDialog = false
+                    viewModel.cancelAssistant(draft.projectId)
+                    onBack()
+                }) { Text("停止并返回", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelGeneratingDialog = false }) { Text("继续等待") }
+            },
+        )
+    }
 
     Scaffold(
         containerColor = SimingPaper,
@@ -488,6 +506,17 @@ internal fun ChapterEditorScreen(
     var savedTitle by rememberSaveable(chapter?.key) { mutableStateOf(originalTitle.ifBlank { suggestedTitle }) }
     var savedContent by rememberSaveable(chapter?.key) { mutableStateOf(originalContent) }
     val hasEdits = title != savedTitle || content != savedContent
+
+    androidx.compose.runtime.LaunchedEffect(chapter?.payloadJson) {
+        if (chapter != null && !editing && !hasEdits) {
+            val latestTitle = chapter.formText("title").ifBlank { suggestedTitle }
+            val latestContent = chapter.formText("content")
+            title = latestTitle
+            content = latestContent
+            savedTitle = latestTitle
+            savedContent = latestContent
+        }
+    }
 
     fun cancelEditing() {
         if (chapter == null) {

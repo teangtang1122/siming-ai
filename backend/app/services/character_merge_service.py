@@ -348,11 +348,16 @@ def _move_links(db: Session, primary: Character, secondary: Character) -> None:
             CharacterRelationship.project_id == relationship.project_id,
             CharacterRelationship.character_a_id == relationship.character_a_id,
             CharacterRelationship.character_b_id == relationship.character_b_id,
-            CharacterRelationship.relationship_type == relationship.relationship_type,
         ).first()
         if duplicate:
-            duplicate.description = merge_short_text(duplicate.description, relationship.description, None, limit=4000)
+            extra_note = (
+                f"[{relationship.relationship_type}] {relationship.description or ''}".strip()
+                if relationship.relationship_type and relationship.relationship_type != duplicate.relationship_type
+                else relationship.description
+            )
+            duplicate.description = merge_short_text(duplicate.description, extra_note, None, limit=4000)
             db.delete(relationship)
+            db.flush()
 
 
 def _move_aliases(db: Session, primary: Character, secondary: Character, chapter: Chapter | None, reason: str) -> None:

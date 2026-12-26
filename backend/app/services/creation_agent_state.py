@@ -58,6 +58,7 @@ class CreationTurnState:
     native_transaction_count: int = 0
     consecutive_capacity_rejections: int = 0
     native_tool_name_rejections: int = 0
+    native_tool_argument_rejections: int = 0
     active_categories: tuple[str, ...] = ()
     successful_write_count: int = 0
     failed_write_count: int = 0

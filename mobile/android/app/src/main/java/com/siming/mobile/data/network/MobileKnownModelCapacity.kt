@@ -98,6 +98,10 @@ internal object MobileKnownModelCapacityCatalog {
                 MobileKnownModelCapacity(1_047_576, 32_768, OPENAI_SOURCE)
             provider == "openai" && normalizedModel in openAi128k ->
                 MobileKnownModelCapacity(128_000, 16_384, OPENAI_SOURCE)
+            provider == "deepseek" && normalizedModel == "deepseek-chat" ->
+                MobileKnownModelCapacity(128_000, 8_192, DEEPSEEK_SOURCE)
+            provider == "deepseek" && normalizedModel == "deepseek-reasoner" ->
+                MobileKnownModelCapacity(128_000, 65_536, DEEPSEEK_SOURCE)
             provider == "deepseek" && normalizedModel in deepSeekDocumentedModels ->
                 MobileKnownModelCapacity(1_000_000, 384_000, DEEPSEEK_SOURCE)
             provider == "gemini" && normalizedModel in gemini1048k ->

@@ -195,6 +195,7 @@ class ConversationTurn:
     turn_id: str
     status: TurnStatus
     messages: tuple[ConversationMessage, ...]
+    context_preparation_failed: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", TurnStatus(self.status))
@@ -244,9 +245,12 @@ class ConversationTurn:
 
     @property
     def checkpoint_eligible(self) -> bool:
-        """Only semantically complete visible turns may be summarized."""
+        """Completed visible turns and zero-side-effect context-prep retries may be summarized."""
 
-        return self.status is TurnStatus.COMPLETED and self.safe_visible_projection
+        return (
+            (self.status is TurnStatus.COMPLETED or self.context_preparation_failed)
+            and self.safe_visible_projection
+        )
 
 
 @dataclass(frozen=True)

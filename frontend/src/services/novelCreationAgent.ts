@@ -193,40 +193,47 @@ export async function runCreationAgentTurn(
     let buffer = ''
     let terminal: CreationAgentTurnData | null = null
     let terminalEventError = false
+    const processFrame = (frame: string) => {
+      const data = frame
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.replace(/^data:\s?/, ''))
+        .join('\n')
+      if (!data || data === '[DONE]') return
+      let event: CreationAgentTurnEvent
+      try {
+        event = JSON.parse(data) as CreationAgentTurnEvent
+      } catch {
+        return
+      }
+      afterSequence = Math.max(afterSequence, Number(event.sequence || 0))
+      options.onEvent?.(event)
+      if (event.type === 'complete') {
+        if (typeof event.data?.reply !== 'string') {
+          terminalEventError = true
+          throw new Error('立项助手完成事件缺少最终回复')
+        }
+        terminal = event.data as unknown as CreationAgentTurnData
+      }
+      if (event.type === 'error') {
+        terminalEventError = true
+        throw new CreationAgentTurnError(event.message || '立项助手处理失败', event.data || {})
+      }
+      if (event.type === 'cancelled') throw new DOMException(event.message || '本轮已取消', 'AbortError')
+    }
     try {
       while (true) {
         const { done, value } = await reader.read()
-        if (done) break
+        if (done) {
+          buffer += decoder.decode()
+          if (buffer.trim()) processFrame(buffer)
+          break
+        }
         buffer += decoder.decode(value, { stream: true })
         const frames = buffer.split(/\r?\n\r?\n/)
         buffer = frames.pop() || ''
         for (const frame of frames) {
-          const data = frame
-            .split(/\r?\n/)
-            .filter((line) => line.startsWith('data:'))
-            .map((line) => line.replace(/^data:\s?/, ''))
-            .join('\n')
-          if (!data || data === '[DONE]') continue
-          let event: CreationAgentTurnEvent
-          try {
-            event = JSON.parse(data) as CreationAgentTurnEvent
-          } catch {
-            continue
-          }
-          afterSequence = Math.max(afterSequence, Number(event.sequence || 0))
-          options.onEvent?.(event)
-          if (event.type === 'complete') {
-            if (typeof event.data?.reply !== 'string') {
-              terminalEventError = true
-              throw new Error('立项助手完成事件缺少最终回复')
-            }
-            terminal = event.data as unknown as CreationAgentTurnData
-          }
-          if (event.type === 'error') {
-            terminalEventError = true
-            throw new CreationAgentTurnError(event.message || '立项助手处理失败', event.data || {})
-          }
-          if (event.type === 'cancelled') throw new DOMException(event.message || '本轮已取消', 'AbortError')
+          processFrame(frame)
         }
       }
       if (terminal) return terminal

@@ -73,10 +73,14 @@ data class DirectApiConfig(
         ?.takeIf(String::isNotBlank)
         ?: model
 
-    fun checkpointOutputCapacity(): Int = minOf(
-        MobileKnownModelCapacityCatalog.resolve(baseUrl, model)?.maxOutputTokens ?: Int.MAX_VALUE,
-        modelMaxOutputTokens ?: (MobileKnownModelCapacityCatalog.resolve(baseUrl, model)?.maxOutputTokens ?: maxOutputTokens),
-    )
+    fun checkpointOutputCapacity(): Int {
+        val knownMax = MobileKnownModelCapacityCatalog.resolve(baseUrl, model)?.maxOutputTokens
+        val fallbackCeiling = maxOf(maxOutputTokens * 2, 16_384)
+        val explicitOrFallback = modelMaxOutputTokens ?: knownMax ?: fallbackCeiling
+        val windowCap = ((contextWindowTokens ?: DEFAULT_CONTEXT_WINDOW_TOKENS) - safetyMarginTokens - 1)
+            .coerceAtLeast(maxOutputTokens)
+        return minOf(knownMax ?: Int.MAX_VALUE, explicitOrFallback, windowCap)
+    }
 
     fun withContextWindowFallback(): DirectApiConfig {
         if (contextWindowTokens != null && contextCapacitySource != CONTEXT_CAPACITY_FALLBACK) {
@@ -647,8 +651,12 @@ class DirectApiClient(
     }
 
     /** Match the provider compatibility policy used by the PC model gateway. */
-    private fun providerSafeToolChoice(config: DirectApiConfig, requested: String?): String? {
-        return ModelRequestPolicy.toolChoice(config, requested)
+    private fun providerSafeToolChoice(
+        config: DirectApiConfig,
+        requested: String?,
+        protocol: String = config.protocol,
+    ): String? {
+        return ModelRequestPolicy.toolChoice(config, requested, protocol)
     }
 
     private fun Throwable.isToolChoiceRejection(): Boolean {
@@ -672,9 +680,14 @@ class DirectApiClient(
         extraBody: JsonObject?,
         stream: Boolean = false,
     ): JsonObject {
-        val effectiveToolChoice = providerSafeToolChoice(config, toolChoice)
-        val providerBody = ModelRequestPolicy.extraBody(config, config.protocol, extraBody, tools.isEmpty())
-        val payload = if (config.protocol == DirectApiConfig.PROTOCOL_RESPONSES) {
+        val resolvedProtocol = if (config.protocol == DirectApiConfig.PROTOCOL_RESPONSES) {
+            DirectApiConfig.PROTOCOL_RESPONSES
+        } else {
+            DirectApiConfig.PROTOCOL_CHAT_COMPLETIONS
+        }
+        val effectiveToolChoice = providerSafeToolChoice(config, toolChoice, resolvedProtocol)
+        val providerBody = ModelRequestPolicy.extraBody(config, resolvedProtocol, extraBody, tools.isEmpty())
+        val payload = if (resolvedProtocol == DirectApiConfig.PROTOCOL_RESPONSES) {
             responsesAgentPayload(
                 config = config,
                 messages = messages,
@@ -697,8 +710,7 @@ class DirectApiClient(
                 stream = stream,
             )
         }
-        return ModelRequestPolicy.normalize(config,
-            if (config.protocol == DirectApiConfig.PROTOCOL_RESPONSES) config.protocol else DirectApiConfig.PROTOCOL_CHAT_COMPLETIONS, payload)
+        return ModelRequestPolicy.normalize(config, resolvedProtocol, payload)
     }
 
     /** The exact non-streaming text payload used by [complete]. */
@@ -1132,8 +1144,13 @@ class DirectApiClient(
                             var changed = false
                             streamed.string("id").takeIf(String::isNotBlank)?.let { buffer.id = it; changed = true }
                             val function = streamed["function"] as? JsonObject
-                            function?.string("name")?.takeIf(String::isNotBlank)?.let {
-                                buffer.name += it
+                            function?.string("name")?.takeIf(String::isNotBlank)?.let { incomingName ->
+                                buffer.name = when {
+                                    buffer.name.isEmpty() -> incomingName
+                                    incomingName == buffer.name -> buffer.name
+                                    incomingName.startsWith(buffer.name) -> incomingName
+                                    else -> buffer.name + incomingName
+                                }
                                 changed = true
                             }
                             function?.string("arguments")?.takeIf(String::isNotEmpty)?.let {
@@ -1445,6 +1462,11 @@ class DirectApiClient(
     } }
 
     private fun parseDirectStreamEvent(root: JsonObject, protocol: String): DirectStreamEvent {
+        val topLevelError = (root["error"] as? JsonObject)?.string("message")
+            ?.takeIf(String::isNotBlank)
+        if (topLevelError != null) {
+            return DirectStreamEvent(error = topLevelError)
+        }
         val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
         if (choice != null) {
             val deltaObject = choice["delta"] as? JsonObject

@@ -430,12 +430,12 @@ internal fun NarrativeDetailScreen(
         AlertDialog(
             onDismissRequest = { showMore = false },
             title = { Text("更多操作") },
-            text = { Text("删除会沿用现有同步与版本分岔保护，不会静默覆盖其他设备的离线修改。") },
+            text = { Text("叙事治理记录保留完整生命周期审计；不再追踪时可将其标记为已废弃（abandoned）。") },
             confirmButton = {
                 TextButton(onClick = { showMore = false; showDelete = true }) {
                     Icon(Icons.Outlined.DeleteOutline, null)
                     Spacer(Modifier.width(7.dp))
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+                    Text("标记为已废弃", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = { TextButton(onClick = { showMore = false }) { Text("取消") } },
@@ -445,11 +445,23 @@ internal fun NarrativeDetailScreen(
     if (showDelete && record != null) {
         AlertDialog(
             onDismissRequest = { showDelete = false },
-            title = { Text("确认删除？") },
+            title = { Text("确认标记为已废弃？") },
             text = { Text(title.ifBlank { if (isForeshadowing) "这条伏笔" else "这条叙事承诺" }) },
             confirmButton = {
-                TextButton(onClick = { showDelete = false; viewModel.deleteRecord(projectId, entityType, record.entityId, onBack) }) {
-                    Text("确认删除", color = MaterialTheme.colorScheme.error)
+                TextButton(
+                    onClick = {
+                        showDelete = false
+                        viewModel.saveRecord(
+                            projectId = projectId,
+                            entityType = entityType,
+                            entityId = record.entityId,
+                            fields = mapOf("status" to "abandoned"),
+                            basePayload = record.payload(),
+                            onSaved = onBack,
+                        )
+                    },
+                ) {
+                    Text("确认废弃", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = { TextButton(onClick = { showDelete = false }) { Text("取消") } },

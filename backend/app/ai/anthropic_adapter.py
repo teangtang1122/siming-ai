@@ -54,6 +54,45 @@ def _anthropic_continuation_blocks(message: dict) -> list[dict]:
     return blocks
 
 
+def _is_invalid_arguments_recovery_batch(
+    messages: list[dict],
+    assistant_index: int,
+    tool_calls: list[dict],
+) -> tuple[bool, int]:
+    """Return whether an assistant tool batch was rejected for invalid JSON arguments."""
+    call_ids = [
+        tc.get("id")
+        for tc in tool_calls
+        if isinstance(tc, dict) and isinstance(tc.get("id"), str) and tc.get("id")
+    ]
+    if not call_ids or len(call_ids) != len(tool_calls):
+        return False, assistant_index + 1
+    end = assistant_index + 1
+    matched_ids: set[str] = set()
+    while end < len(messages) and messages[end].get("role") == "tool":
+        receipt = messages[end]
+        call_id = receipt.get("tool_call_id")
+        raw_content = receipt.get("content")
+        try:
+            parsed = json.loads(raw_content) if isinstance(raw_content, str) else None
+        except json.JSONDecodeError:
+            parsed = None
+        data = parsed.get("data") if isinstance(parsed, dict) else None
+        if (
+            isinstance(call_id, str)
+            and call_id in call_ids
+            and isinstance(parsed, dict)
+            and parsed.get("status") == "error"
+            and isinstance(data, dict)
+            and data.get("reason") == "native_tool_arguments_invalid"
+        ):
+            matched_ids.add(call_id)
+            end += 1
+        else:
+            return False, assistant_index + 1
+    return matched_ids == set(call_ids), end
+
+
 def _convert_messages_for_anthropic(messages: list[dict]) -> tuple[str | None, list[dict]]:
     """Convert OpenAI-style messages to Anthropic format, handling all role types.
 
@@ -107,6 +146,40 @@ def _convert_messages_for_anthropic(messages: list[dict]) -> tuple[str | None, l
             anthropic_content = _anthropic_continuation_blocks(msg)
             if content and isinstance(content, str) and content.strip():
                 anthropic_content.append({"type": "text", "text": content})
+            is_invalid_recovery, recovery_end = _is_invalid_arguments_recovery_batch(
+                messages, index, tool_calls,
+            )
+            if is_invalid_recovery:
+                # Anthropic requires every tool_use.input to be a JSON object.
+                # Represent an unexecuted invalid-JSON rejection batch as explicit
+                # text + user receipt so the model can repair its next call.
+                rejected_summary = json.dumps(
+                    [
+                        {
+                            "id": tc.get("id"),
+                            "name": (tc.get("function") or {}).get("name"),
+                            "raw_arguments": (tc.get("function") or {}).get("arguments"),
+                        }
+                        for tc in tool_calls
+                        if isinstance(tc, dict)
+                    ],
+                    ensure_ascii=False,
+                )
+                anthropic_content.append({
+                    "type": "text",
+                    "text": f"[UNEXECUTED_INVALID_TOOL_ARGUMENTS]\n{rejected_summary}",
+                })
+                anthropic_messages.append({"role": "assistant", "content": anthropic_content})
+                receipt_texts = [
+                    str(messages[pos].get("content") or "")
+                    for pos in range(index + 1, recovery_end)
+                ]
+                anthropic_messages.append({
+                    "role": "user",
+                    "content": "\n".join(receipt_texts),
+                })
+                index = recovery_end
+                continue
             for tc in tool_calls:
                 if not isinstance(tc, dict):
                     raise ValueError("Anthropic tool call must be an object")
@@ -379,6 +452,8 @@ class AnthropicAdapter(BaseAdapter):
                 kwargs["tool_choice"] = {"type": "tool", "name": tool_choice["function"]["name"]}
 
             tool_index = 0
+            active_tool_index: int | None = None
+            tool_args_seen: dict[int, bool] = {}
             finish_reason = "incomplete"
             usage = None
             parameters = {key: value for key, value in (extra_body or {}).items() if key in MODEL_REQUEST_POLICY["configurable_parameters"]}
@@ -393,9 +468,11 @@ class AnthropicAdapter(BaseAdapter):
                     elif event.type == "content_block_start":
                         if event.content_block.type == "tool_use":
                             tool_index += 1  # 0-based → 1-based for compatibility
+                            active_tool_index = tool_index - 1
+                            tool_args_seen[active_tool_index] = False
                             yield {
                                 "type": "tool_call_delta",
-                                "index": tool_index - 1,
+                                "index": active_tool_index,
                                 "id": event.content_block.id,
                                 "name": event.content_block.name,
                                 "arguments_delta": "",
@@ -403,6 +480,8 @@ class AnthropicAdapter(BaseAdapter):
 
                     elif event.type == "content_block_delta":
                         if event.delta.type == "input_json_delta":
+                            if event.delta.partial_json:
+                                tool_args_seen[tool_index - 1] = True
                             yield {
                                 "type": "tool_call_delta",
                                 "index": tool_index - 1,
@@ -414,6 +493,18 @@ class AnthropicAdapter(BaseAdapter):
                             thinking = str(getattr(event.delta, "thinking", "") or "")
                             if thinking:
                                 yield {"type": "reasoning_delta", "delta": thinking}
+
+                    elif event.type == "content_block_stop":
+                        if active_tool_index is not None:
+                            if not tool_args_seen.get(active_tool_index):
+                                yield {
+                                    "type": "tool_call_delta",
+                                    "index": active_tool_index,
+                                    "id": "",
+                                    "name": None,
+                                    "arguments_delta": "{}",
+                                }
+                            active_tool_index = None
 
                     elif event.type == "message_delta":
                         finish_reason = str(event.delta.stop_reason or "stop")

@@ -274,7 +274,7 @@ async def _prepare(request: _PreparationRequest) -> PreparedConversationContext:
     )
     completion = request.checkpoint_completion or _default_checkpoint_completion()
     trigger = "within_capacity"
-    limit = sum(1 for turn in snapshot.turns if turn.status is TurnStatus.COMPLETED) + 1
+    limit = sum(1 for turn in snapshot.turns if turn.checkpoint_eligible) + 1
     for _ in range(limit):
         try:
             step = _assemble(

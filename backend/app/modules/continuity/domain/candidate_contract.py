@@ -377,7 +377,7 @@ def candidate_record_schema_for_selection(
                 "character_update", "character_state_update", "worldbuilding_update",
             } else None
         )
-        if identity_field and target_ids is not None:
+        if identity_field and target_ids:
             schema["properties"][identity_field] = _enum(*target_ids)
         if selection_type in {"worldbuilding_create", "worldbuilding_update"}:
             schema["properties"]["content"] = {"type": "string", "minLength": 1}
@@ -389,11 +389,13 @@ def candidate_record_schema_for_selection(
             if link_characters is not None:
                 character_array = schema["properties"]["characters"]
                 character_array["minItems"] = character_array["maxItems"] = len(link_characters)
-                character_array["items"]["properties"]["name"] = _enum(*link_characters)
+                if link_characters:
+                    character_array["items"]["properties"]["name"] = _enum(*link_characters)
             if link_worldbuilding is not None:
                 world_array = schema["properties"]["worldbuilding_titles"]
                 world_array["minItems"] = world_array["maxItems"] = len(link_worldbuilding)
-                world_array["items"] = _enum(*link_worldbuilding)
+                if link_worldbuilding:
+                    world_array["items"] = _enum(*link_worldbuilding)
         return schema
     item_type, node_type = outline
     schema = candidate_record_schema_for_type(item_type)
@@ -402,7 +404,7 @@ def candidate_record_schema_for_selection(
         schema["required"] = list(dict.fromkeys([*schema["required"], "scene_number"]))
         if scene_count is not None:
             schema["properties"]["scene_number"]["maximum"] = scene_count
-    if item_type == "outline_update" and target_ids is not None:
+    if item_type == "outline_update" and target_ids:
         schema["properties"]["id"] = _enum(*target_ids)
     return schema
 

@@ -605,42 +605,51 @@ def reindex_project_types(
     def should_index(st: str) -> bool:
         return source_types is None or st in source_types
 
+    def sweep_stale(st: str, current_ids: set[str]) -> None:
+        stale_ids = {
+            source_id
+            for (source_id,) in (
+                db.query(RagDocument.source_id)
+                .filter(RagDocument.project_id == project_id, RagDocument.source_type == st)
+                .all()
+            )
+            if source_id not in current_ids
+        }
+        for source_id in stale_ids:
+            delete_source_index(db, project_id, st, source_id)
+
     if should_index("chapter"):
-        for chapter in db.query(Chapter).filter(Chapter.project_id == project_id).all():
+        chapters = db.query(Chapter).filter(Chapter.project_id == project_id).all()
+        sweep_stale("chapter", {c.id for c in chapters})
+        for chapter in chapters:
             count = _index_chapter(db, project_id, chapter.id)
             stats["chapter"] = stats.get("chapter", 0) + count
             total += count
 
     if should_index("chapter_summary"):
-        for summary in db.query(ChapterSummary).join(Chapter).filter(Chapter.project_id == project_id).all():
+        summaries = db.query(ChapterSummary).join(Chapter).filter(Chapter.project_id == project_id).all()
+        sweep_stale("chapter_summary", {s.chapter_id for s in summaries})
+        for summary in summaries:
             count = _index_chapter_summary(db, project_id, summary.chapter_id)
             stats["chapter_summary"] = stats.get("chapter_summary", 0) + count
             total += count
 
     if should_index("outline"):
         nodes = db.query(OutlineNode).filter(OutlineNode.project_id == project_id).all()
-        current_ids = {node.id for node in nodes}
-        stale_source_ids = {
-            source_id
-            for (source_id,) in (
-                db.query(RagDocument.source_id)
-                .filter(
-                    RagDocument.project_id == project_id,
-                    RagDocument.source_type == "outline",
-                )
-                .all()
-            )
-            if source_id not in current_ids
-        }
-        for source_id in stale_source_ids:
-            delete_source_index(db, project_id, "outline", source_id)
+        sweep_stale("outline", {node.id for node in nodes})
         for node in nodes:
             count = _index_outline(db, project_id, node.id)
             stats["outline"] = stats.get("outline", 0) + count
             total += count
 
     if should_index("character") or should_index("character_timeline"):
-        for char in db.query(Character).filter(Character.project_id == project_id).all():
+        chars = db.query(Character).filter(Character.project_id == project_id).all()
+        char_ids = {char.id for char in chars}
+        if should_index("character"):
+            sweep_stale("character", char_ids)
+        if should_index("character_timeline"):
+            sweep_stale("character_timeline", char_ids)
+        for char in chars:
             if should_index("character"):
                 count = _index_character(db, project_id, char.id)
                 stats["character"] = stats.get("character", 0) + count
@@ -651,13 +660,17 @@ def reindex_project_types(
                 total += tl_count
 
     if should_index("worldbuilding"):
-        for entry in db.query(WorldbuildingEntry).filter(WorldbuildingEntry.project_id == project_id).all():
+        entries = db.query(WorldbuildingEntry).filter(WorldbuildingEntry.project_id == project_id).all()
+        sweep_stale("worldbuilding", {entry.id for entry in entries})
+        for entry in entries:
             count = _index_worldbuilding(db, project_id, entry.id)
             stats["worldbuilding"] = stats.get("worldbuilding", 0) + count
             total += count
 
     if should_index("assistant_memory"):
-        for mem in db.query(AssistantMemory).filter(AssistantMemory.project_id == project_id).all():
+        memories = db.query(AssistantMemory).filter(AssistantMemory.project_id == project_id).all()
+        sweep_stale("assistant_memory", {mem.id for mem in memories})
+        for mem in memories:
             count = _index_assistant_memory(db, project_id, mem.id)
             stats["assistant_memory"] = stats.get("assistant_memory", 0) + count
             total += count

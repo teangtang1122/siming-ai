@@ -494,6 +494,7 @@ REFERENCE_TARGETS: dict[str, dict[str, str]] = {
     "chapter_drafts": {
         "project_id": "project",
         "outline_node_id": "outline_nodes",
+        "target_chapter_id": "chapters",
         "saved_chapter_id": "chapters",
     },
     "character_versions": {

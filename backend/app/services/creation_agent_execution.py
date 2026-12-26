@@ -10,7 +10,7 @@ from app.architecture.tool_categories import (
     TOOL_CATEGORY_CONTROLLER,
     tool_names_for_categories,
 )
-from app.core.exceptions import LLMError
+from app.core.exceptions import LLMError, LLMToolArgumentsError
 from app.database.models import NovelCreationStageRun
 from app.modules.creation.interfaces.agent_progress import (
     creation_tool_completed_event,
@@ -37,7 +37,10 @@ from app.services.conversation_context.tool_transactions import (
     ToolExecutionReceipt,
     ToolTransaction,
 )
-from app.services.creation_agent_batch_rejection import reject_creation_native_batch
+from app.services.creation_agent_batch_rejection import (
+    reject_creation_invalid_arguments_batch,
+    reject_creation_native_batch,
+)
 from app.services.creation_agent_native_protocol import (
     build_creation_execution_receipt,
     safe_creation_tool_result,
@@ -619,19 +622,23 @@ async def _run_native_step(
     async def report_resume(payload: dict[str, Any]) -> None:
         await _report_stream_resume(state, bindings, payload)
 
-    result = await bindings.complete_tool_turn(
-        messages=state.messages,
-        tools=state.schemas,
-        model=state.model,
-        temperature=0.25,
-        max_tokens=state.provider_max_tokens(),
-        timeout=300,
-        retry=0,
-        resume=8,
-        on_resume=report_resume,
-        extra_body=state.extra_body,
-        tool_choice="required" if requires_category_selection else "auto",
-    )
+    try:
+        result = await bindings.complete_tool_turn(
+            messages=state.messages,
+            tools=state.schemas,
+            model=state.model,
+            temperature=0.25,
+            max_tokens=state.provider_max_tokens(),
+            timeout=300,
+            retry=0,
+            resume=8,
+            on_resume=report_resume,
+            extra_body=state.extra_body,
+            tool_choice="required" if requires_category_selection else "auto",
+        )
+    except LLMToolArgumentsError as error:
+        await reject_creation_invalid_arguments_batch(state, bindings, error, iteration)
+        return True
     record_prompt_metric(
         state.prompt_metrics,
         iteration=iteration + 1,
@@ -709,9 +716,10 @@ async def run_native_steps(
 ) -> None:
     if state.tool_mode != "native":
         return
-    for iteration in count():
+    for iteration in range(32):
         if not await _run_native_step(state, bindings, iteration):
-            break
+            return
+    raise LLMError("立项助手本轮推理步骤已达上限（32 步），已保留当前进度，请继续发送指令。")
 
 
 def _created_project_id(state: CreationTurnState) -> str | None:
@@ -789,9 +797,28 @@ async def _summarize_reply(
 ) -> None:
     state.schemas = []
     for _ in range(max(0, CREATION_REPLY_MAX_ATTEMPTS - len(state.reply_diagnostics))):
+        protocol_leak_retry = any(
+            item.get("reason") in {"tool_protocol_text", "unexpected_tool_calls"}
+            for item in state.reply_diagnostics
+        )
         instruction = CREATION_REPLY_INSTRUCTION
         if state.reply_diagnostics:
             instruction += CREATION_REPLY_REPAIR_INSTRUCTION
+        if protocol_leak_retry:
+            compact_receipts = json.dumps(
+                [
+                    {
+                        "tool": item.get("tool"),
+                        "status": item.get("status"),
+                        "detail": item.get("detail"),
+                        "data": item.get("data"),
+                    }
+                    for item in state.tool_results[-6:]
+                ],
+                ensure_ascii=False,
+                default=str,
+            )[:4000]
+            instruction += f"\n\n[VERIFIED_TURN_SUMMARY_RECEIPTS]\n{compact_receipts}"
         await bindings.emit_progress(
             state.on_event, state.progress_events, "model_step_started",
             "正在根据真实执行结果整理回复…",
@@ -800,8 +827,13 @@ async def _summarize_reply(
         state.messages = await state.prepare_model_messages(
             system_prompt=state.system_prompt,
             current_tools=(),
-            current_ledger=tuple(state.current_ledger),
-            delivered_transactions=tuple(state.tool_transactions),
+            current_ledger=(
+                _all_execution_receipts(state)
+                if protocol_leak_retry else tuple(state.current_ledger)
+            ),
+            delivered_transactions=(
+                () if protocol_leak_retry else tuple(state.tool_transactions)
+            ),
             extra_runtime_instruction=instruction,
         )
 
@@ -811,7 +843,8 @@ async def _summarize_reply(
         try:
             summary = await bindings.complete_tool_turn(
                 messages=state.messages, tools=[], model=state.model,
-                temperature=0.2, max_tokens=state.provider_max_tokens(),
+                temperature=0.35 if protocol_leak_retry else 0.2,
+                max_tokens=state.provider_max_tokens(),
                 timeout=300, retry=0, resume=8, on_resume=report_resume,
                 extra_body=state.extra_body, tool_choice=None,
             )

@@ -687,8 +687,9 @@ class SimingRepository(
                 snapshot.files.values.forEach { mobileWorkspaceAgent.restoreRecycledDraft(entry.entityType, json.parseToJsonElement(it) as JsonObject) }
                 dao.deleteRecycleEntry(id)
             } else {
-                recycleFiles.restoreMissing(snapshot.files)
+                recycleFiles.requireUnchanged(snapshot.files)
                 recycler.restore(id)
+                recycleFiles.restoreMissing(snapshot.files)
             }
             scheduleSync()
             entry.projectId
@@ -1311,8 +1312,31 @@ suspend fun exportProjectPackage(projectId: String, profile: String): MobileExpo
                         resolved.entityType,
                         resolved.entityId,
                     )
-                    dao.entity(key)?.let {
-                        dao.saveEntity(it.copy(dirty = false, conflicted = false))
+                    dao.entity(key)?.let { current ->
+                        val updated = if (current.revision < resolved.serverRevision) {
+                            if (resolved.serverPayloadJson == null) {
+                                current.copy(
+                                    operation = "delete",
+                                    payloadJson = null,
+                                    revision = resolved.serverRevision,
+                                    contentHash = catalogingHash("null"),
+                                    dirty = false,
+                                    conflicted = false,
+                                )
+                            } else {
+                                current.copy(
+                                    operation = "upsert",
+                                    payloadJson = resolved.serverPayloadJson,
+                                    revision = resolved.serverRevision,
+                                    contentHash = catalogingHash(resolved.serverPayloadJson),
+                                    dirty = false,
+                                    conflicted = false,
+                                )
+                            }
+                        } else {
+                            current.copy(dirty = false, conflicted = false)
+                        }
+                        dao.saveEntity(updated)
                     }
                 }
             for (conflict in remote) {
@@ -1345,12 +1369,58 @@ suspend fun exportProjectPackage(projectId: String, profile: String): MobileExpo
     }
 
     suspend fun resolveConflict(conflict: LocalConflict, choice: String) {
-        val connection = requireConnection()
-        api.resolveConflict(connection, conflict.id, choice)
-        dao.resolveConflict(conflict.id)
-        dao.deleteConflictMutation(conflict.projectId, conflict.entityType, conflict.entityId)
-        val key = ReplicaEntity.key(conflict.projectId, conflict.entityType, conflict.entityId)
-        dao.entity(key)?.let { dao.saveEntity(it.copy(dirty = false, conflicted = false)) }
+        syncMutex.withLock {
+            val connection = requireConnection()
+            api.resolveConflict(connection, conflict.id, choice)
+            database.withTransaction {
+                dao.resolveConflict(conflict.id)
+                dao.deleteConflictMutation(conflict.projectId, conflict.entityType, conflict.entityId)
+                val key = ReplicaEntity.key(conflict.projectId, conflict.entityType, conflict.entityId)
+                val existing = dao.entity(key)
+                if (choice == "server") {
+                    if (conflict.serverPayloadJson == null) {
+                        if (existing != null) {
+                            dao.saveEntity(
+                                existing.copy(
+                                    operation = "delete",
+                                    payloadJson = null,
+                                    revision = maxOf(existing.revision, conflict.serverRevision),
+                                    contentHash = catalogingHash("null"),
+                                    dirty = false,
+                                    conflicted = false,
+                                ),
+                            )
+                        }
+                    } else {
+                        val payloadJson = conflict.serverPayloadJson
+                        val target = existing ?: ReplicaEntity(
+                            key = key,
+                            projectId = conflict.projectId,
+                            entityType = conflict.entityType,
+                            entityId = conflict.entityId,
+                            operation = "upsert",
+                            revision = conflict.serverRevision,
+                            payloadJson = payloadJson,
+                            contentHash = catalogingHash(payloadJson),
+                            dirty = false,
+                            conflicted = false,
+                        )
+                        dao.saveEntity(
+                            target.copy(
+                                operation = "upsert",
+                                payloadJson = payloadJson,
+                                revision = maxOf(target.revision, conflict.serverRevision),
+                                contentHash = catalogingHash(payloadJson),
+                                dirty = false,
+                                conflicted = false,
+                            ),
+                        )
+                    }
+                } else {
+                    existing?.let { dao.saveEntity(it.copy(dirty = false, conflicted = false)) }
+                }
+            }
+        }
         syncNow()
     }
 
@@ -1487,6 +1557,12 @@ suspend fun exportProjectPackage(projectId: String, profile: String): MobileExpo
                 )
             } catch (error: Exception) {
                 if (error is MobileConversationContextException) {
+                    val isRetryable = error.code !in setOf(
+                        MobileConversationContextErrorCode.CHECKPOINT_OUTPUT_LIMIT,
+                        MobileConversationContextErrorCode.CURRENT_USER_OVER_CAPACITY,
+                        MobileConversationContextErrorCode.TOOL_CAPABILITY_UNAVAILABLE,
+                        MobileConversationContextErrorCode.REQUIRED_STATE_OVER_CAPACITY,
+                    )
                     val failedSnapshot = runCatching {
                         mobileAssistantConversationStore.snapshot(
                             projectId,
@@ -1507,7 +1583,7 @@ suspend fun exportProjectPackage(projectId: String, profile: String): MobileExpo
                                     model = directConfig.model,
                                     errorCode = error.code,
                                     errorDetail = error.message,
-                                    retryable = true,
+                                    retryable = isRetryable,
                                 )
                             } ?: buildJsonObject {
                                 put("status", "failed")
@@ -1517,20 +1593,22 @@ suspend fun exportProjectPackage(projectId: String, profile: String): MobileExpo
                                 put("conversation_id", turnContext.conversationId)
                                 put("provider", "android_direct_api")
                                 put("model", directConfig.model)
-                                put("retryable", true)
+                                put("retryable", isRetryable)
                             },
                         )
                     }.toString())
                 }
-                mobileAssistantConversationStore.finishTurn(
-                    projectId = projectId,
-                    turnContext = turnContext,
-                    content = output.toString().trim().ifBlank {
-                        if (error is CancellationException) "任务已取消。" else "任务未完成：${error.message.orEmpty()}"
-                    },
-                    status = if (error is CancellationException) "aborted" else "error",
-                    toolLogs = toolLogs,
-                )
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    mobileAssistantConversationStore.finishTurn(
+                        projectId = projectId,
+                        turnContext = turnContext,
+                        content = output.toString().trim().ifBlank {
+                            if (error is CancellationException) "任务已取消。" else "任务未完成：${error.message.orEmpty()}"
+                        },
+                        status = if (error is CancellationException) "aborted" else "error",
+                        toolLogs = toolLogs,
+                    )
+                }
                 throw error
             }
             return AssistantRoute.DirectApi
@@ -1893,8 +1971,9 @@ suspend fun exportProjectPackage(projectId: String, profile: String): MobileExpo
                 authoring.save(draft.projectId, "chapter", id, JsonObject(current + mapOf(
                     "title" to JsonPrimitive(title.trim()), "content" to JsonPrimitive(content),
                 )), trigger = "ai_revision", expectedVersion = expected)
-                markChapterDraftConsumed(draft, id)
             }
+            markChapterDraftConsumed(draft, id)
+            scheduleSync()
             return@withLock id
         }
         if (catalogingMode == "save_and_catalog") require(directApiStore.read() != null || dao.connection() != null) { "请先配置手机 API 或连接 Gateway，再使用保存并建档" }
@@ -2008,10 +2087,19 @@ suspend fun exportProjectPackage(projectId: String, profile: String): MobileExpo
         if (connection != null && mobileAssistantConversationStore.snapshot(projectId, conversationId) == null) return api.assistantContextState(connection, projectId, conversationId)
         val snapshot = mobileAssistantConversationStore.snapshot(projectId, conversationId) ?: return null
         val latest = snapshot.checkpoints.lastOrNull()
-        val status = when (latest?.status) {
-            "pending", "compressing" -> "compressing"
-            "failed", "cancelled" -> "failed"
-            "superseded" -> if (snapshot.activeCheckpoint == null) "failed" else "ready"
+        val latestCompletedTurnAt = snapshot.messages
+            .lastOrNull { it.role == "assistant" && it.status == "completed" }
+            ?.createdAt
+        val latestFailedAt = latest?.updatedAt?.ifBlank { latest.createdAt }
+        val recoveredAfterFailure = latest?.status in setOf("failed", "cancelled", "superseded") &&
+            !latestCompletedTurnAt.isNullOrBlank() &&
+            !latestFailedAt.isNullOrBlank() &&
+            latestCompletedTurnAt > latestFailedAt
+        val status = when {
+            recoveredAfterFailure -> "ready"
+            latest?.status in setOf("pending", "compressing") -> "compressing"
+            latest?.status in setOf("failed", "cancelled") -> "failed"
+            latest?.status == "superseded" -> if (snapshot.activeCheckpoint == null) "failed" else "ready"
             else -> "ready"
         }
         val selectedId = if (status == "ready") {
@@ -2034,8 +2122,8 @@ suspend fun exportProjectPackage(projectId: String, profile: String): MobileExpo
             },
             conversation = snapshot,
             checkpointId = selectedId,
-            errorCode = latest?.errorCode,
-            errorDetail = latest?.errorDetail,
+            errorCode = if (recoveredAfterFailure) null else latest?.errorCode,
+            errorDetail = if (recoveredAfterFailure) null else latest?.errorDetail,
             retryable = status == "failed" && latest?.errorCode != MobileConversationContextErrorCode.CHECKPOINT_OUTPUT_LIMIT,
         )
     }
@@ -2453,26 +2541,30 @@ suspend fun exportProjectPackage(projectId: String, profile: String): MobileExpo
                 }
             }
         } catch (error: CancellationException) {
-            val latest = runCatching { loadCreationSession(sessionId) }.getOrDefault(pendingSession)
-            val detail = "本轮已取消，未确认的操作不会进入后续上下文。"
-            val cancelled = CreationAgentTurnRecords.fail(pendingTurn, detail, status = "cancelled")
-            val context = standaloneTurnContext
-            val storageId = standaloneStorageId
-            if (context != null && storageId != null) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                val latest = runCatching { loadCreationSession(sessionId) }.getOrDefault(pendingSession)
+                val detail = "本轮已取消，未确认的操作不会进入后续上下文。"
+                val cancelled = CreationAgentTurnRecords.fail(pendingTurn, detail, status = "cancelled")
+                val context = standaloneTurnContext
+                val storageId = standaloneStorageId
+                if (context != null && storageId != null) {
+                    runCatching {
+                        mobileAssistantConversationStore.finishTurn(
+                            projectId = storageId,
+                            turnContext = context,
+                            content = detail,
+                            status = "cancelled",
+                            toolLogs = emptyList(),
+                        )
+                    }.exceptionOrNull()?.let(error::addSuppressed)
+                }
                 runCatching {
-                    mobileAssistantConversationStore.finishTurn(
-                        projectId = storageId,
-                        turnContext = context,
-                        content = detail,
-                        status = "cancelled",
-                        toolLogs = emptyList(),
-                    )
+                    saveCreationSession(CreationAgentTurnRecords.withTurns(
+                        latest,
+                        CreationAgentTurnRecords.replace(CreationAgentTurnRecords.turns(latest), cancelled),
+                    ))
                 }.exceptionOrNull()?.let(error::addSuppressed)
             }
-            saveCreationSession(CreationAgentTurnRecords.withTurns(
-                latest,
-                CreationAgentTurnRecords.replace(CreationAgentTurnRecords.turns(latest), cancelled),
-            ))
             throw error
         } catch (error: Exception) {
             val latest = runCatching { loadCreationSession(sessionId) }.getOrDefault(pendingSession)

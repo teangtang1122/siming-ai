@@ -1,5 +1,6 @@
 package com.siming.mobile.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,6 +28,10 @@ internal fun DirectApiManagerScreen(
     var taskPicker by rememberSaveable { mutableStateOf<String?>(null) }
     val profiles = ui.directApiProfiles
     if (editing != null || adding) {
+        BackHandler {
+            editing = null
+            adding = false
+        }
         key(editing ?: "new-api") {
             DirectApiProfileEditor(viewModel, profiles.firstOrNull { it.id == editing },
                 onBack = { editing = null; adding = false },

@@ -1,12 +1,71 @@
 """Validate explicit character create/update targets without guessing identity."""
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from ...database.models import CatalogingCandidate, Character
+
+_ARCHIVE_PUNCT_TABLE = str.maketrans({
+    "，": ",",
+    "、": ",",
+    "。": ".",
+    "；": ";",
+    "：": ":",
+    "！": "!",
+    "？": "?",
+    "（": "(",
+    "）": ")",
+    "【": "[",
+    "】": "]",
+    "“": '"',
+    "”": '"',
+    "‘": "'",
+    "’": "'",
+    "　": " ",
+})
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def _normalize_archive_text(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.replace("\r\n", "\n").replace("\r", "\n").translate(_ARCHIVE_PUNCT_TABLE)
+    return _WHITESPACE_RE.sub("", text).strip()
+
+
+def _archive_values_match(expected: str, provided: Any) -> bool:
+    if provided == expected:
+        return True
+    if not isinstance(provided, str):
+        return False
+    norm_expected = _normalize_archive_text(expected)
+    norm_provided = _normalize_archive_text(provided)
+    return bool(norm_expected) and norm_expected == norm_provided
+
+
+def _archive_value_preserved(current: str, incoming: str) -> bool:
+    if current in incoming:
+        return True
+    norm_current = _normalize_archive_text(current)
+    norm_incoming = _normalize_archive_text(incoming)
+    return bool(norm_current) and norm_current in norm_incoming
+
+
+def _evidence_in_chapter(evidence: str, chapter_content: str | None) -> bool:
+    if chapter_content is None:
+        return False
+    stripped = evidence.strip()
+    if not stripped:
+        return False
+    if stripped in chapter_content:
+        return True
+    norm_evidence = _normalize_archive_text(stripped)
+    norm_chapter = _normalize_archive_text(chapter_content)
+    return bool(norm_evidence) and norm_evidence in norm_chapter
 
 
 class ArchiveValueMismatch(ValueError):
@@ -110,18 +169,18 @@ def validate_character_profile_target(
         if not isinstance(incoming_background, str):
             raise ValueError("character_update.background 必须是字符串")
         current_background = str(character.background or "")
-        if current_background and incoming_background != current_background:
+        if current_background and not _archive_values_match(current_background, incoming_background):
             acknowledged = payload.get("background_before")
-            if acknowledged != current_background:
+            if not _archive_values_match(current_background, acknowledged):
                 raise ArchiveValueMismatch(
                     f"角色 {character.name} 的 background 与当前档案不同；自动建档修改时"
-                    "必须用 background_before 逐字复制当前完整值",
+                    "必须用 background_before 复制当前完整值",
                     character, "background_before", current_background, acknowledged,
                 )
-            if current_background not in incoming_background:
+            if not _archive_value_preserved(current_background, incoming_background):
                 raise ArchiveValueMismatch(
                     f"角色 {character.name} 的 background 是稳定档案整字段替换；新值必须"
-                    "逐字保留当前完整值（含末尾标点和空白）并追加正文确认的稳定信息。"
+                    "逐字保留当前完整值并追加正文确认的稳定信息。"
                     "确需重写或删除时请由作者通过角色编辑接口复核后修改",
                     character, "background", current_background, incoming_background,
                     preserve_and_append=True,
@@ -188,24 +247,24 @@ def validate_character_state_target(
         if not isinstance(incoming, str):
             raise ValueError(f"character_state_update.{field} 必须是字符串")
         current = str(getattr(character, field) or "")
-        if incoming == current:
+        if _archive_values_match(current, incoming):
             continue
         before_key = f"{field}_before"
         evidence_key = f"{field}_evidence"
         acknowledged = payload.get(before_key)
-        if current and acknowledged != current:
+        if current and not _archive_values_match(current, acknowledged):
             raise ArchiveValueMismatch(
                 f"角色 {character.name} 的 {field} 与当前档案不同；本章确有{label}变化时，"
-                f"必须用 {before_key} 逐字复制当前值，否则省略 {field} 以保留旧值",
+                f"必须用 {before_key} 复制当前值，否则省略 {field} 以保留旧值",
                 character, before_key, current, acknowledged,
             )
         evidence = payload.get(evidence_key)
         if not isinstance(evidence, str) or not evidence.strip():
             raise ValueError(
                 f"角色 {character.name} 的 {field} 变化缺少 {evidence_key}；"
-                "请逐字引用本章正文，未明确变化时省略该字段"
+                "请引用本章正文，未明确变化时省略该字段"
             )
-        if chapter_content is None or evidence.strip() not in chapter_content:
+        if not _evidence_in_chapter(evidence, chapter_content):
             raise ValueError(
                 f"角色 {character.name} 的 {evidence_key} 不是本章正文的逐字摘录；"
                 f"无法证明{label}变化时省略 {field}"
@@ -221,24 +280,24 @@ def validate_character_state_target(
         raise ValueError("character_state_update.items_or_assets 必须是字符串")
     current = str(character.items_or_assets or "")
     acknowledged = payload.get("items_or_assets_before")
-    if acknowledged is not None and acknowledged != current:
+    if acknowledged is not None and not _archive_values_match(current, acknowledged):
         raise ArchiveValueMismatch(
             f"角色 {character.name} 的 items_or_assets_before 与当前档案不一致；"
             "请重新读取完整角色卡后再提交",
             character, "items_or_assets_before", current, acknowledged,
         )
-    if incoming == current or not current:
+    if _archive_values_match(current, incoming) or not current:
         return character
     if acknowledged is None:
         raise ArchiveValueMismatch(
             f"角色 {character.name} 已有非空 items_or_assets；自动建档修改时必须提供"
-            "逐字复制的 items_or_assets_before",
+            "复制当前档案的 items_or_assets_before",
             character, "items_or_assets_before", current, acknowledged,
         )
-    if current not in incoming:
+    if not _archive_value_preserved(current, incoming):
         raise ArchiveValueMismatch(
             f"角色 {character.name} 的 items_or_assets 是整字段替换；新值必须逐字保留"
-            "当前完整值（含末尾标点和空白）并追加本章变化。确需删除时请由作者"
+            "当前完整值并追加本章变化。确需删除时请由作者"
             "通过角色编辑接口复核后修改",
             character, "items_or_assets", current, incoming, preserve_and_append=True,
         )

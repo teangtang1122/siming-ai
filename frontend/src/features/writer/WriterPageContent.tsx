@@ -28,10 +28,13 @@ import {
   FileTextOutlined,
   HistoryOutlined,
   HighlightOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
   MoreOutlined,
   PlusOutlined,
   ReloadOutlined,
   RollbackOutlined,
+  SearchOutlined,
 } from '@ant-design/icons'
 import { apiClient } from '../../api/client'
 import { SaveStatusIndicator } from '../../components/interaction'
@@ -48,6 +51,13 @@ import {
 } from './WriterReviewDialogs'
 import { useWriterSourceNavigation } from './useWriterSourceNavigation'
 import { WriterSaveActions, WriterSaveGuidance, type ChapterSaveMode } from './WriterSaveActions'
+import { buildTextDiff } from './textDiff'
+
+const DIFF_TYPE_LABEL: Record<string, string> = {
+  insert: '新增',
+  delete: '删除',
+  replace: '修改',
+}
 
 const { Paragraph, Text, Title } = Typography
 const { TextArea } = Input
@@ -201,13 +211,14 @@ const TRIGGER_LABEL: Record<string, string> = {
 function flattenOutline(nodes: OutlineNode[], depth = 0, prefix: string[] = []): Array<{
   id: string
   title: string
+  node_type: OutlineNode['node_type']
   depth: number
   path: string[]
 }> {
   return nodes.flatMap((node) => {
     const path = [...prefix, node.title]
     return [
-      { id: node.id, title: node.title, depth, path },
+      { id: node.id, title: node.title, node_type: node.node_type, depth, path },
       ...flattenOutline(node.children || [], depth + 1, path),
     ]
   })
@@ -219,7 +230,7 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
   const [draggedChapterId, setDraggedChapterId] = useState<string | null>(null)
   const [dragOverChapterId, setDragOverChapterId] = useState<string | null>(null)
   const [reordering, setReordering] = useState(false)
-  const [outlineOptions, setOutlineOptions] = useState<Array<{ value: string; label: string }>>([])
+  const [outlineOptions, setOutlineOptions] = useState<Array<{ value: string; label: string; disabled?: boolean }>>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const {
     isDirty,
@@ -307,6 +318,8 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
   const chapterIds = useMemo(() => chapters.map((chapter) => chapter.id), [chapters])
   const loadedDraftVersionRef = useRef<string | null>(null)
   const closedDraftIdRef = useRef<string | null>(null)
+  const [chapterSearch, setChapterSearch] = useState('')
+  const [chapterListCollapsed, setChapterListCollapsed] = useState(false)
   const detailRequestVersionRef = useRef(0)
   const snapshotRequestVersionRef = useRef(0)
   const pendingNewDraftRef = useRef(pendingNewDraft)
@@ -364,7 +377,11 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
     try {
       const res = await apiClient.get<ApiResponse<{ items: OutlineNode[]; flat: OutlineNode[]; total: number }>>(`/projects/${projectId}/outline`)
       const flattened = flattenOutline(res.data.data.items)
-      setOutlineOptions(flattened.map((item) => ({ value: item.id, label: `${'　'.repeat(item.depth)}${item.path.join(' / ')}` })))
+      setOutlineOptions(flattened.map((item) => ({
+        value: item.id,
+        label: `${'　'.repeat(item.depth)}${item.path.join(' / ')}${item.node_type === 'volume' ? '（卷）' : item.node_type === 'section' ? '（小节）' : ''}`,
+        disabled: item.node_type !== 'chapter',
+      })))
     } catch (err: any) {
       message.error(err.message || '获取大纲失败')
     }
@@ -1088,6 +1105,7 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
       setDetail(res.data.data)
       form.setFieldsValue({ title: res.data.data.title, outline_node_id: res.data.data.outline_node_id || undefined, content: res.data.data.content })
       setAppliedDeAiRevision(null)
+      setAppliedGeneratedRevision(null)
       message.success('已恢复历史版本')
       markSaved()
       fetchSnapshots(selectedId)
@@ -1111,7 +1129,11 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
     }
   }
 
+  const deAiRequestIdRef = useRef(0)
+  const qualityRequestIdRef = useRef(0)
+
   const resetDeAiDialog = () => {
+    deAiRequestIdRef.current += 1
     setDeAiOpen(false)
     setDeAiPreview(null)
     setDeAiTarget(null)
@@ -1119,11 +1141,25 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
   }
 
   const resetQualityDialog = () => {
+    qualityRequestIdRef.current += 1
     setQualityOpen(false)
     setQualityPreview(null)
     setQualityTarget(null)
     setQualityLoading(false)
   }
+
+  useEffect(() => {
+    deAiRequestIdRef.current += 1
+    qualityRequestIdRef.current += 1
+    setDeAiOpen(false)
+    setDeAiPreview(null)
+    setDeAiTarget(null)
+    setDeAiLoading(false)
+    setQualityOpen(false)
+    setQualityPreview(null)
+    setQualityTarget(null)
+    setQualityLoading(false)
+  }, [projectId, selectedId, activeEditorDraft?.draftId])
 
   const openQualityDialog = () => {
     const content = String(form.getFieldValue('content') || '')
@@ -1150,6 +1186,7 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
       message.warning('请选择评分模型')
       return
     }
+    const requestId = ++qualityRequestIdRef.current
     setQualityLoading(true)
     try {
       const res = await apiClient.post<ApiResponse<QualityScorePreview>>(
@@ -1158,11 +1195,13 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
           : `/projects/${projectId}/chapters/${selectedId}/quality-score-preview`,
         { ...qualityTarget, model: qualityModel },
       )
+      if (qualityRequestIdRef.current !== requestId) return
       setQualityPreview(res.data.data)
     } catch (err: any) {
+      if (qualityRequestIdRef.current !== requestId) return
       message.error(err.message || '质量评分失败，正文未发生变化')
     } finally {
-      setQualityLoading(false)
+      if (qualityRequestIdRef.current === requestId) setQualityLoading(false)
     }
   }
 
@@ -1204,6 +1243,7 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
       message.warning('请选择执行模型')
       return
     }
+    const requestId = ++deAiRequestIdRef.current
     setDeAiLoading(true)
     try {
       const previousRound = deAiPreview?.revision_round || (deAiPreview ? 1 : 0)
@@ -1222,14 +1262,16 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
           : `/projects/${projectId}/chapters/${selectedId}/de-ai-preview`,
         requestPayload,
       )
+      if (deAiRequestIdRef.current !== requestId) return
       setDeAiPreview(res.data.data)
       if (res.data.data.audit_passed === false) {
         message.warning('候选稿已生成，但有系统审核提醒；原文未变，请对照后自行决定是否替换')
       }
     } catch (err: any) {
+      if (deAiRequestIdRef.current !== requestId) return
       message.error(err.message || '去除 AI 味失败，原文未发生变化')
     } finally {
-      setDeAiLoading(false)
+      if (deAiRequestIdRef.current === requestId) setDeAiLoading(false)
     }
   }
 
@@ -1298,6 +1340,20 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
   )
   const hasEditor = Boolean(creating || detail || pendingNewDraft)
   const catalogingRunning = Boolean(selectedId && catalogingStartedChapterId === selectedId)
+  const filteredChapters = useMemo(() => {
+    const query = chapterSearch.trim().toLowerCase()
+    if (!query) return chapters
+    return chapters.filter((chapter) => (
+      chapter.title.toLowerCase().includes(query)
+      || chapter.outline_path.some((segment) => segment.toLowerCase().includes(query))
+    ))
+  }, [chapterSearch, chapters])
+
+  const revisionDiffParts = useMemo(() => {
+    if (!revisionCompareOpen || !pendingRevisionDraft) return []
+    return buildTextDiff(detail?.content || '', pendingRevisionDraft.content || '')
+  }, [detail?.content, pendingRevisionDraft, revisionCompareOpen])
+
   const saveGuidanceProps = {
     creating,
     dirty: isDirty,
@@ -1315,16 +1371,39 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
       if (event.repeat || !hasEditor || (!creating && !isDirty)) return
       void submitChapterSave('save_only')
     }}>
-      <div className="writer-shell">
+      <div className={`writer-shell${chapterListCollapsed ? ' writer-shell-focus' : ''}`}>
         {/* ── Left: Chapter List ── */}
+        {!chapterListCollapsed && (
         <aside className="writer-chapter-panel">
           <div className="writer-panel-head">
             <Title level={4} style={{ margin: 0 }}><FileTextOutlined /> 章节</Title>
-            <Space size={6}>
-              <Button aria-label="刷新章节列表" icon={<ReloadOutlined />} onClick={fetchChapters} loading={loading} />
-              <Button type="primary" icon={<PlusOutlined />} aria-label="新建章节" disabled={saving} onClick={startCreate}>新建</Button>
+            <Space size={4}>
+              <Tooltip title="收起章节目录（专注写作）">
+                <Button
+                  size="small"
+                  type="text"
+                  aria-label="收起章节目录"
+                  icon={<MenuFoldOutlined />}
+                  onClick={() => setChapterListCollapsed(true)}
+                />
+              </Tooltip>
+              <Button size="small" aria-label="刷新章节列表" icon={<ReloadOutlined />} onClick={fetchChapters} loading={loading} />
+              <Button size="small" type="primary" icon={<PlusOutlined />} aria-label="新建章节" disabled={saving} onClick={startCreate}>新建</Button>
             </Space>
           </div>
+          {chapters.length > 3 && (
+            <div className="writer-chapter-search">
+              <Input
+                allowClear
+                size="small"
+                prefix={<SearchOutlined />}
+                placeholder="筛选章节标题或大纲…"
+                aria-label="筛选章节"
+                value={chapterSearch}
+                onChange={(event) => setChapterSearch(event.target.value)}
+              />
+            </div>
+          )}
           {pendingNewDraft && (
             <List
               className="writer-pending-draft-list"
@@ -1356,13 +1435,15 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
           )}
           <List
             loading={loading}
-            dataSource={chapters}
+            dataSource={filteredChapters}
             locale={{
-              emptyText: pendingNewDraft
-                ? null
-                : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无章节"><Button type="primary" icon={<PlusOutlined />} disabled={saving} onClick={startCreate}>新建章节</Button></Empty>,
+              emptyText: chapterSearch.trim()
+                ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的章节" />
+                : pendingNewDraft
+                  ? null
+                  : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无章节"><Button type="primary" icon={<PlusOutlined />} disabled={saving} onClick={startCreate}>新建章节</Button></Empty>,
             }}
-            renderItem={(chapter, index) => (
+            renderItem={(chapter) => (
               <List.Item
                 className={`writer-chapter-item${!pendingNewDraft && chapter.id === selectedId ? ' writer-chapter-item-active' : ''}${chapter.id === dragOverChapterId ? ' writer-chapter-item-drag-over' : ''}`}
                 role="button"
@@ -1402,26 +1483,26 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
                 }}
               >
                 <div className="writer-chapter-order-controls" aria-label={`调整章节顺序：${chapter.title}`}>
-                  <Tooltip title="上移">
+                  <Tooltip title={chapterSearch.trim() ? '清空筛选后可调整顺序' : '上移'}>
                     <Button
                       type="text"
                       size="small"
                       icon={<ArrowUpOutlined />}
                       aria-label={`上移章节：${chapter.title}`}
-                      disabled={index === 0 || reordering || saving}
+                      disabled={Boolean(chapterSearch.trim()) || chapters.findIndex((item) => item.id === chapter.id) <= 0 || reordering || saving}
                       onClick={(event) => {
                         event.stopPropagation()
                         moveChapterByOffset(chapter.id, -1)
                       }}
                     />
                   </Tooltip>
-                  <Tooltip title="下移">
+                  <Tooltip title={chapterSearch.trim() ? '清空筛选后可调整顺序' : '下移'}>
                     <Button
                       type="text"
                       size="small"
                       icon={<ArrowDownOutlined />}
                       aria-label={`下移章节：${chapter.title}`}
-                      disabled={index === chapters.length - 1 || reordering || saving}
+                      disabled={Boolean(chapterSearch.trim()) || chapters.findIndex((item) => item.id === chapter.id) >= chapters.length - 1 || reordering || saving}
                       onClick={(event) => {
                         event.stopPropagation()
                         moveChapterByOffset(chapter.id, 1)
@@ -1452,12 +1533,26 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
             )}
           />
         </aside>
+        )}
 
         {/* ── Center: Editor ── */}
         <main className="writer-editor">
+          <div className="writer-editor-sticky">
           <div className="writer-editor-head">
             <div className="writer-editor-heading">
-              <Title level={4} className="writer-editor-title" title={editorTitle}>{editorTitle}</Title>
+              <Space size={8} align="center">
+                {chapterListCollapsed && (
+                  <Tooltip title="展开章节目录">
+                    <Button
+                      size="small"
+                      aria-label="展开章节目录"
+                      icon={<MenuUnfoldOutlined />}
+                      onClick={() => setChapterListCollapsed(false)}
+                    />
+                  </Tooltip>
+                )}
+                <Title level={4} className="writer-editor-title" title={editorTitle}>{editorTitle}</Title>
+              </Space>
               {(detail || pendingNewDraft || creating || saveStatus === 'error') && (
                 <Space size={8} wrap>
                   {detail && !creating && (
@@ -1540,6 +1635,7 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
               />
             </div>
           )}
+          </div>
 
           {!creating && !detail && chapters.length === 0 ? (
             <Alert type="info" showIcon message="先创建一个章节，正文和版本历史会从这里开始。" />
@@ -1696,7 +1792,7 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
                         </div>
                         {diff.changes.filter((change) => change.type !== 'equal').map((change, index) => (
                           <div className="writer-diff-change" key={`${change.type}-${index}`}>
-                            <Tag color={change.type === 'insert' ? 'green' : change.type === 'delete' ? 'red' : 'orange'}>{change.type}</Tag>
+                            <Tag color={change.type === 'insert' ? 'green' : change.type === 'delete' ? 'red' : 'orange'}>{DIFF_TYPE_LABEL[change.type] || change.type}</Tag>
                             <div className="writer-diff-columns">
                               <pre className="writer-diff-block writer-diff-old">{change.from_lines.length > 0 ? change.from_lines.join('\n') : ' '}</pre>
                               <pre className="writer-diff-block writer-diff-new">{change.to_lines.length > 0 ? change.to_lines.join('\n') : ' '}</pre>
@@ -1747,15 +1843,25 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
         footer={null}
         width={1100}
       >
-        <div className="writer-diff-columns">
-          <div>
-            <Text strong>当前正式正文（v{detail?.current_version ?? '?'}）</Text>
-            <pre className="writer-diff-block writer-diff-old">{detail?.content || ' '}</pre>
-          </div>
-          <div>
-            <Text strong>修订候选（基于 v{pendingRevisionDraft?.baseChapterVersion ?? '?'}）</Text>
-            <pre className="writer-diff-block writer-diff-new">{pendingRevisionDraft?.content || ' '}</pre>
-          </div>
+        <div className="writer-diff-summary" style={{ marginBottom: 12 }}>
+          <Text strong>
+            当前正式正文（v{detail?.current_version ?? '?'}） → 修订候选（基于 v{pendingRevisionDraft?.baseChapterVersion ?? '?'}）
+          </Text>
+          <Space size={6}>
+            <Tag color="red">删除</Tag>
+            <Tag color="green">新增</Tag>
+          </Space>
+        </div>
+        <div className="writer-diff-inline">
+          {revisionDiffParts.map((part, idx) => {
+            if (part.kind === 'added') {
+              return <ins key={idx} className="writer-diff-ins">{part.text}</ins>
+            }
+            if (part.kind === 'removed') {
+              return <del key={idx} className="writer-diff-del">{part.text}</del>
+            }
+            return <span key={idx}>{part.text}</span>
+          })}
         </div>
       </Modal>
     </div>

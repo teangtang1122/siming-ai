@@ -187,8 +187,15 @@ def _validate_tool_stream_completion(
         for key in usage_totals:
             usage_totals[key] += max(0, int(raw_usage.get(key) or 0))
     finish_reason = str(done_event.get("finish_reason") or "").lower()
-    if finish_reason in {"length", "max_tokens", "token_limit", "incomplete"}:
+    if finish_reason in {"length", "max_tokens", "max_output_tokens", "token_limit"}:
         raise _ResumeHandshakeError("模型输出达到单次长度上限，正在从检查点继续")
+    if finish_reason == "incomplete":
+        if buffered_tool_events and _tool_delta_events_complete(buffered_tool_events):
+            finish_reason = "tool_calls"
+        elif content_seen and not buffered_tool_events:
+            finish_reason = "stop"
+        else:
+            raise _ResumeHandshakeError("模型流式响应未收到明确结束状态，正在重新获取")
     require_complete_response(finish_reason)
     if not _tool_delta_events_complete(buffered_tool_events):
         from .tool_argument_errors import completed_tool_argument_error
@@ -872,7 +879,7 @@ class LLMGateway:
             output_limit = (
                 attempt.done_event is not None
                 and str(attempt.done_event.get("finish_reason") or "").lower()
-                in {"length", "max_tokens", "token_limit", "incomplete"}
+                in {"length", "max_tokens", "max_output_tokens", "token_limit"}
             )
             if output_limit:
                 recovery_body = _thinking_recovery_body(

@@ -401,7 +401,11 @@ def _active_source_count(records: Sequence[Any], active: Any) -> int:
 
 
 def _prepared_after_failed_attempt(latest: Any, cached: Mapping[str, Any]) -> bool:
-    completed_at = getattr(latest, "completed_at", None)
+    completed_at = (
+        getattr(latest, "completed_at", None)
+        or getattr(latest, "updated_at", None)
+        or getattr(latest, "created_at", None)
+    )
     prepared_at = cached.get("prepared_at")
     if not isinstance(completed_at, datetime) or not isinstance(prepared_at, str):
         return False
@@ -453,7 +457,6 @@ def context_state_payload(
     recovered_without_checkpoint = (
         error is None
         and not active_reference_invalid
-        and active is None
         and latest_status in {"failed", "cancelled", "superseded"}
         and _prepared_after_failed_attempt(latest, cached)
     )

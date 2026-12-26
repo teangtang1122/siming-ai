@@ -245,7 +245,7 @@ function ImportPage({ projectId }: ImportPageProps) {
       {activeText && (
         <Card title="2. 预览与章节识别" style={{ marginBottom: 16 }}>
           <Space direction="vertical" style={{ width: '100%' }} size={12}>
-            <div style={{ maxHeight: 200, overflow: 'auto', background: '#fafafa', padding: 12, borderRadius: 4, whiteSpace: 'pre-wrap', fontSize: 13 }}>
+            <div style={{ maxHeight: 200, overflow: 'auto', background: 'var(--ant-color-fill-quaternary)', padding: 12, borderRadius: 4, whiteSpace: 'pre-wrap', fontSize: 13 }}>
               {activeText.slice(0, 1000)}
               {activeText.length > 1000 && <Text type="secondary">...(共 {activeText.length} 字符)</Text>}
             </div>

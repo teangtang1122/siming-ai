@@ -662,6 +662,15 @@ function WorkspaceAssistantChat({
 
   useEffect(() => {
     let mounted = true
+    executionSequenceRef.current += 1
+    if (activeExecutionRef.current) {
+      activeExecutionRef.current.controller.abort()
+      activeExecutionRef.current = null
+    }
+    cancelRequestedRef.current = false
+    setGenerating(false)
+    setCanceling(false)
+    setCancelPending(false)
     historyListRequestGate.current.invalidate()
     historyMessageRequestGate.current.invalidate()
     historyTargetRef.current = null
@@ -1381,7 +1390,8 @@ function WorkspaceAssistantChat({
           } else if (nextState.status === 'ready') {
             setRuntimeAnnouncement('较早上下文已整理，正在继续当前任务')
           } else if (nextState.status === 'failed') {
-            setRuntimeAnnouncement('上下文准备受阻；后续步骤已暂停')
+            const detail = nextState.error_detail?.trim()
+            setRuntimeAnnouncement(detail ? `上下文准备受阻；后续步骤已暂停：${detail}` : '上下文准备受阻；后续步骤已暂停')
           }
         } else if (event.type === 'conversation_checkpoint') {
           const nextState = contextStateFromEvent(event)
@@ -1405,7 +1415,8 @@ function WorkspaceAssistantChat({
           if (nextStatus === 'ready') {
             setRuntimeAnnouncement('较早上下文已整理，正在继续当前任务')
           } else if (nextStatus === 'failed') {
-            setRuntimeAnnouncement('上下文准备受阻；后续步骤已暂停')
+            const detail = (nextState?.error_detail || nextCheckpoint?.error_detail)?.trim()
+            setRuntimeAnnouncement(detail ? `上下文准备受阻；后续步骤已暂停：${detail}` : '上下文准备受阻；后续步骤已暂停')
           } else if (nextStatus === 'cancelled') {
             setRuntimeAnnouncement('较早上下文整理已取消；后续步骤已停止')
           }
@@ -1441,6 +1452,12 @@ function WorkspaceAssistantChat({
           const status = ev.result?.status || 'ok'
           addRunLog({ tool: ev.tool, status, message: detail, stepId: ev.step_id })
           appendToolLog({ tool: ev.tool, status, detail, stepId: ev.step_id }, undefined, execution.assistantMessageId)
+        } else if (event.type === 'tool_result_batch_rejected') {
+          const ev = event as { tool?: string; result?: { detail?: string; status?: string }; step_id?: string }
+          const detail = ev.result?.detail || '本批次工具校验未通过，正在自动修正'
+          const toolName = ev.tool || 'tool_batch'
+          addRunLog({ tool: toolName, status: 'error', message: detail, stepId: ev.step_id })
+          appendToolLog({ tool: toolName, status: 'error', detail, stepId: ev.step_id }, detail, execution.assistantMessageId)
         } else if (event.type === 'content_delta') {
           const ev = event as { delta: string }
           updateAssistantById(execution.assistantMessageId, (item) => ({

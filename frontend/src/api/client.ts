@@ -96,7 +96,13 @@ class ApiClient {
     return this.client.delete<T>(url)
   }
 
-  stream(url: string, data: unknown, onMessage: (chunk: string) => void, onError?: (err: Error) => void) {
+  stream(
+    url: string,
+    data: unknown,
+    onMessage: (chunk: string) => void,
+    onError?: (err: Error) => void,
+    onClose?: () => void,
+  ) {
     const fullUrl = `${API_BASE_URL}${url}`
     const controller = new AbortController()
     fetch(fullUrl, {
@@ -129,6 +135,7 @@ class ApiClient {
             if (done) {
               buffer += decoder.decode()
               if (buffer.trim()) emitFrame(buffer)
+              if (!controller.signal.aborted) onClose?.()
               return
             }
             buffer += decoder.decode(value, { stream: true })

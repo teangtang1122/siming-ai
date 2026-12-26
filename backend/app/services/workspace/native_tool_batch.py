@@ -21,6 +21,7 @@ class NativeToolBatchValidationError(ValueError):
 
 
 MAX_NATIVE_TOOL_NAME_REJECTIONS = 3
+MAX_NATIVE_TOOL_ARGUMENT_REJECTIONS = 3
 
 
 class NativeToolBatchRecoverable(NativeToolBatchValidationError):
@@ -96,6 +97,48 @@ class NativeToolBatchCatalogingMixed(NativeToolBatchRecoverable):
             "保存候选必须是本模型步骤唯一的工具调用，不能与读取或另一次保存同批。"
             "多个只读工具可以同批；请自行选择下一步并重新调用，不要假定本批任何操作成功。",
             tools=self.details["tools"],
+        )
+
+
+class NativeToolBatchArgumentsInvalid(NativeToolBatchRecoverable):
+    """Structurally identified calls with malformed JSON retained for retry."""
+
+    def __init__(
+        self,
+        assistant_message: dict[str, Any],
+        allowed_tool_names: set[str] | frozenset[str],
+        validation_errors: list[dict[str, Any]],
+    ) -> None:
+        raw_calls = assistant_message.get("tool_calls") or []
+        calls = [dict(call) for call in raw_calls if isinstance(call, dict)]
+        detail_text = "；".join(
+            str(item.get("message") or "")
+            for item in validation_errors
+            if isinstance(item, dict) and item.get("message")
+        )
+        super().__init__(
+            "native_tool_arguments_invalid",
+            f"模型返回的工具参数 JSON 无效，整批未执行：{detail_text}"
+            if detail_text
+            else "模型返回的工具参数 JSON 无效，整批未执行。",
+            tools=[str((call.get("function") or {}).get("name") or "") for call in calls],
+            validation_errors=[dict(item) for item in validation_errors if isinstance(item, dict)],
+        )
+        self.assistant_message = assistant_message
+        self.calls = calls
+        self.allowed_tool_names = sorted(allowed_tool_names)
+        self.validation_errors = [
+            dict(item) for item in validation_errors if isinstance(item, dict)
+        ]
+        self.recovery_fits = False
+
+    def model_error_result(self, tool_name: str) -> dict[str, Any]:
+        return self._receipt(
+            tool_name,
+            "本批次 arguments JSON 无效，所有调用均未执行。"
+            "请检查字符串引号转义、逗号与括号，按当前 Schema 重新提交完整合法 JSON 对象；"
+            "不能把本批其他调用当作已成功。",
+            validation_errors=self.validation_errors,
         )
 
 
@@ -277,7 +320,9 @@ def _validate_batch_semantics(
 
 
 __all__ = [
+    "MAX_NATIVE_TOOL_ARGUMENT_REJECTIONS",
     "MAX_NATIVE_TOOL_NAME_REJECTIONS",
+    "NativeToolBatchArgumentsInvalid",
     "NativeToolBatchCatalogingMixed",
     "NativeToolBatchNotOpen",
     "NativeToolBatchRecoverable",

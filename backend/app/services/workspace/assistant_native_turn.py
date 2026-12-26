@@ -11,8 +11,8 @@ from typing import Any
 
 from app.architecture.tool_categories import TOOL_CATEGORY_CONTROLLER
 from app.architecture.tool_definition import ToolDef
-from app.architecture.uow import release_savepoint
-from app.core.exceptions import LLMError
+from app.architecture.uow import commit_session, release_savepoint
+from app.core.exceptions import LLMError, LLMToolArgumentsError
 from app.services.conversation_context import (
     ConversationContextError,
     ConversationContextErrorCode,
@@ -28,7 +28,9 @@ from app.services.workspace.assistant_turn_state import (
 )
 from app.services.workspace.assistant_turn_support import workspace_category_result
 from app.services.workspace.native_tool_batch import (
+    MAX_NATIVE_TOOL_ARGUMENT_REJECTIONS,
     MAX_NATIVE_TOOL_NAME_REJECTIONS,
+    NativeToolBatchArgumentsInvalid,
     NativeToolBatchNotOpen,
     NativeToolBatchValidationError,
     is_cataloging_mutation,
@@ -99,8 +101,18 @@ class WorkspaceNativeTurn:
         tool_choice: str,
     ) -> AsyncGenerator[str, None]:
         capture = NativeStepCapture()
-        async for event in self._collect(capture, messages, iteration, tool_schemas, tool_choice):
-            yield event
+        try:
+            async for event in self._collect(
+                capture, messages, iteration, tool_schemas, tool_choice,
+            ):
+                yield event
+        except LLMToolArgumentsError as error:
+            self.state.require_current_run()
+            async for event in self._handle_invalid_arguments(
+                error, iteration, tool_schemas,
+            ):
+                yield event
+            return
         # Provider streaming is an unbounded concurrency window.  Revalidate
         # the durable run before consuming protocol state or admitting calls.
         self.state.require_current_run()
@@ -167,6 +179,8 @@ class WorkspaceNativeTurn:
             async for chunk in stream:
                 for event in self._capture_chunk(capture, chunk, iteration):
                     yield event
+        except LLMToolArgumentsError:
+            raise
         except Exception:
             yield state.event(
                 {
@@ -377,15 +391,19 @@ class WorkspaceNativeTurn:
             if staged_savepoint is not None:
                 self.state.require_current_run()
                 release_savepoint(staged_savepoint)
+                # Release the SQLite write lease before yielding SSE events.
+                commit_session(self.state.db)
             self.state.consecutive_capacity_rejections = 0
         except ToolResultBatchOverCapacity as exc:
             if staged_savepoint is not None:
                 staged_savepoint.rollback()
+                self.state.db.rollback()
             self._staged_results.clear()
             error = exc
         except ValueError as exc:
             if staged_savepoint is not None:
                 staged_savepoint.rollback()
+                self.state.db.rollback()
             raise self._protocol_error(
                 "原生工具结果契约无效，整批未执行。",
                 iteration,
@@ -395,6 +413,7 @@ class WorkspaceNativeTurn:
         except Exception:
             if staged_savepoint is not None:
                 staged_savepoint.rollback()
+                self.state.db.rollback()
             self._staged_results.clear()
             raise
         return transaction, error
@@ -421,23 +440,100 @@ class WorkspaceNativeTurn:
             ),
         )
 
+    async def _handle_invalid_arguments(
+        self,
+        error: LLMToolArgumentsError,
+        iteration: int,
+        tool_schemas: list[dict[str, Any]],
+    ) -> AsyncGenerator[str, None]:
+        allowed = {
+            str(schema.get("function", {}).get("name") or "")
+            for schema in tool_schemas
+            if isinstance(schema, dict)
+        }
+        batch_error = NativeToolBatchArgumentsInvalid(
+            error.assistant_message,
+            allowed,
+            error.validation_errors,
+        )
+        assistant = error.assistant_message
+        raw_provider_state = assistant.get("provider_state")
+        capture = NativeStepCapture(
+            content=[str(assistant.get("content") or "")],
+            reasoning=str(assistant.get("reasoning_content") or ""),
+            provider_state=[
+                dict(item)
+                for item in (raw_provider_state if isinstance(raw_provider_state, list) else ())
+                if isinstance(item, dict)
+            ],
+        )
+        transaction = self._transaction(capture, batch_error.calls, iteration)
+        batch_error.recovery_fits = True
+        denied = transaction
+        for call in transaction.calls:
+            denied = denied.add_result(NativeToolResult(
+                call_id=call.call_id,
+                content=json.dumps(
+                    batch_error.model_error_result(call.name),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                ),
+            ))
+        budget = self.state.request_budget
+        batch_error.recovery_fits = budget is not None and len(json.dumps(
+            denied.native_messages(), ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+        ).encode("utf-8")) <= budget.tool_transaction_budget_tokens
+        async for event in self._persist_batch_denial(
+            capture, batch_error.calls, transaction, batch_error, iteration,
+        ):
+            yield event
+
+    @staticmethod
+    def _rejection_step_request(
+        call: dict[str, Any],
+        call_index: int,
+        transaction: ToolTransaction,
+        error: ToolResultBatchOverCapacity | NativeToolBatchNotOpen | NativeToolBatchArgumentsInvalid,
+    ) -> dict[str, Any]:
+        raw_arguments = str(call["function"]["arguments"])
+        if isinstance(error, NativeToolBatchArgumentsInvalid):
+            args_payload: dict[str, Any] = {
+                "arguments_raw": raw_arguments,
+                "validation_errors": error.validation_errors,
+            }
+        else:
+            args_payload = {"arguments": json.loads(raw_arguments)}
+        return {
+            "native_batch_rejected": True,
+            "native_call_id": str(call["id"]),
+            **args_payload,
+            **({"native_assistant_transaction": transaction.to_dict()}
+               if call_index == 0 else {}),
+        }
+
     async def _persist_batch_denial(
         self,
         capture: NativeStepCapture,
         calls: list[dict[str, Any]],
         transaction: ToolTransaction | None,
-        error: ToolResultBatchOverCapacity | NativeToolBatchNotOpen,
+        error: ToolResultBatchOverCapacity | NativeToolBatchNotOpen | NativeToolBatchArgumentsInvalid,
         iteration: int,
     ) -> AsyncGenerator[str, None]:
         if transaction is None:
             raise AssertionError("rejected tool batch must not be empty")
         state = self.state
         name_rejection = isinstance(error, NativeToolBatchNotOpen)
+        arguments_rejection = isinstance(error, NativeToolBatchArgumentsInvalid)
         if name_rejection:
             # Bound the entire author turn, including interleaved valid calls.
             state.native_tool_name_rejections += 1
             rejection_count = state.native_tool_name_rejections
             rejection_limit = MAX_NATIVE_TOOL_NAME_REJECTIONS
+        elif arguments_rejection:
+            state.native_tool_argument_rejections += 1
+            rejection_count = state.native_tool_argument_rejections
+            rejection_limit = MAX_NATIVE_TOOL_ARGUMENT_REJECTIONS
         else:
             state.consecutive_capacity_rejections += 1
             rejection_count = state.consecutive_capacity_rejections
@@ -448,13 +544,22 @@ class WorkspaceNativeTurn:
         )
         error.recovery_fits = can_continue
         self._mark_delivered_transactions_consumed()
+        step_detail = (
+            "工具名称校验未通过，整批业务处理器未执行"
+            if name_rejection
+            else (
+                "工具参数 JSON 格式无效，整批业务处理器未执行"
+                if arguments_rejection
+                else "工具结果批次容量校验未通过，业务处理器未执行"
+            )
+        )
         for call_index, call in enumerate(calls):
             name = str(call["function"]["name"])
             denied = error.model_error_result(name)
             definition = self.registry.get(name)
             step_type = (
                 "control"
-                if name_rejection or name == TOOL_CATEGORY_CONTROLLER
+                if name_rejection or arguments_rejection or name == TOOL_CATEGORY_CONTROLLER
                 else (
                     "write"
                     if definition is not None and definition.tool_type == "write"
@@ -467,15 +572,8 @@ class WorkspaceNativeTurn:
                 step_type=step_type,
                 tool=name,
                 iteration=iteration,
-                request={
-                    "native_batch_rejected": True,
-                    "native_call_id": str(call["id"]),
-                    "arguments": json.loads(call["function"]["arguments"]),
-                    **({"native_assistant_transaction": transaction.to_dict()}
-                       if call_index == 0 else {}),
-                },
-                detail=("工具名称校验未通过，整批业务处理器未执行" if name_rejection
-                        else "工具结果批次容量校验未通过，业务处理器未执行"),
+                request=self._rejection_step_request(call, call_index, transaction, error),
+                detail=step_detail,
             )
             if step is None:
                 raise LLMError("拒绝结果未能写入持久 RunStep，本轮已停止")
@@ -516,6 +614,11 @@ class WorkspaceNativeTurn:
                     error.message, iteration, **error.details,
                     native_tool_name_rejections=rejection_count,
                 )
+            if arguments_rejection:
+                raise self._protocol_error(
+                    error.message, iteration, **error.details,
+                    native_tool_argument_rejections=rejection_count,
+                )
             raise ConversationContextError(
                 (ConversationContextErrorCode.PROTOCOL_INVALID
                  if error.reason == "native_assistant_transaction_invalid"
@@ -532,8 +635,11 @@ class WorkspaceNativeTurn:
                 "iteration": iteration,
                 "message": (
                     f"模型调用了未开放的工具，整批未执行；正在按当前工具清单修正（{rejection_count}/2）"
-                    if name_rejection else
-                    "本批工具超过剩余容量，尚未执行；正在让模型调整调用数量或读取范围"
+                    if name_rejection else (
+                        f"模型返回的工具参数 JSON 格式有误，整批未执行；正在让模型自动修正（{rejection_count}/2）"
+                        if arguments_rejection else
+                        "本批工具超过剩余容量，尚未执行；正在让模型调整调用数量或读取范围"
+                    )
                 ),
             }
         )

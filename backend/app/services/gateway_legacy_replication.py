@@ -903,6 +903,23 @@ def apply_domain_mutation(
         db.flush()
 
 
+def enqueue_gateway_project_sync(db: Session, project_id: str, *, source: str = "gateway_sync") -> None:
+    from app.modules.story.infrastructure.content_sync import (
+        ContentSyncIntent,
+        ContentSyncTarget,
+        enqueue_content_sync,
+    )
+
+    enqueue_content_sync(
+        db,
+        ContentSyncIntent(
+            project_id=project_id,
+            target=ContentSyncTarget.PROJECT,
+            source=source,
+        ),
+    )
+
+
 def spec_for_instance(row: Any) -> RecordSpec | None:
     return SPEC_BY_MODEL.get(type(row))
 

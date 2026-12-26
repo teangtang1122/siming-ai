@@ -133,10 +133,19 @@
 }
 
 @media (max-width: 900px) {
-  .project-workspace-sider {
+  .project-workspace-sider.ant-layout-sider-collapsed {
     max-width: 58px !important;
     min-width: 58px !important;
     width: 58px !important;
+  }
+
+  .project-workspace-sider:not(.ant-layout-sider-collapsed) {
+    box-shadow: 4px 0 20px rgba(0, 0, 0, 0.14);
+    height: calc(100vh - 58px);
+    left: 0;
+    position: fixed;
+    top: 58px;
+    z-index: 40;
   }
 
   .project-workspace-header {

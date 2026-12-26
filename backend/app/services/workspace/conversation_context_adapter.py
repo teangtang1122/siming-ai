@@ -9,7 +9,8 @@ tail, truncates visible text, or reconstructs historical tool protocol.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+import json
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -162,10 +163,25 @@ def _closed_workspace_turns(
             raise ValueError(
                 f"historical assistant message {assistant_id} is not in a closed state"
             )
+        context_prep_failed = False
+        if turn_status is TurnStatus.ERROR:
+            raw_payload = getattr(assistant, "payload_json", None)
+            if isinstance(raw_payload, str) and raw_payload.strip():
+                try:
+                    parsed_payload = json.loads(raw_payload)
+                except ValueError:
+                    parsed_payload = None
+                if (
+                    isinstance(parsed_payload, Mapping)
+                    and parsed_payload.get("conversation_context_error")
+                    and not parsed_payload.get("tool_logs")
+                ):
+                    context_prep_failed = True
         turns.append(
             ConversationTurn(
                 turn_id=f"workspace:{user_id}:{assistant_id}",
                 status=turn_status,
+                context_preparation_failed=context_prep_failed,
                 messages=(
                     ConversationMessage(
                         message_id=user_id,

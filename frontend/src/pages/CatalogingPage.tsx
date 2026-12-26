@@ -216,7 +216,7 @@ function CatalogingPage({ projectId, focusJobId, active = true }: CatalogingPage
 
     const label = event.message || event.detail || event.error || event.type
     if (label) appendLog(`${new Date().toLocaleTimeString()} ${label}`)
-    if (['completed', 'failed', 'paused_on_failure', 'waiting_confirmation', 'paused', 'cancelled'].includes(event.type)) {
+    if (['completed', 'failed', 'paused_on_failure', 'waiting_confirmation', 'paused', 'cancelled', 'error'].includes(event.type)) {
       setStreaming(false)
       fetchJobs().catch(() => undefined)
     }
@@ -237,9 +237,17 @@ function CatalogingPage({ projectId, focusJobId, active = true }: CatalogingPage
         if (!streamRequestGate.current.isCurrent(request) || activeJobIdRef.current !== jobId) return
         setStreaming(false)
         message.error(err.message || '作品建档流式连接失败')
+        void fetchJob(jobId).catch(() => undefined)
+        void fetchJobs().catch(() => undefined)
+      },
+      () => {
+        if (!streamRequestGate.current.isCurrent(request) || activeJobIdRef.current !== jobId) return
+        setStreaming(false)
+        void fetchJob(jobId).catch(() => undefined)
+        void fetchJobs().catch(() => undefined)
       },
     )
-  }, [handleStreamEvent, projectId, stopProgressStream])
+  }, [fetchJob, fetchJobs, handleStreamEvent, projectId, stopProgressStream])
 
   const loadJob = useCallback(async (jobId: string) => {
     stopProgressStream()
@@ -317,17 +325,25 @@ function CatalogingPage({ projectId, focusJobId, active = true }: CatalogingPage
   }
 
   const updateMode = async (nextMode: CatalogingMode) => {
+    const previousMode = mode
     setMode(nextMode)
     if (!job) return
     const jobId = job.id
-    const res = await apiClient.patch<ApiResponse<{ job: CatalogingJob; should_resume: boolean }>>(`/projects/${projectId}/cataloging/${jobId}/mode`, {
-      execution_mode: nextMode,
-    })
-    if (activeJobIdRef.current !== jobId) return
-    setJob(res.data.data.job)
-    appendLog(`已切换为${nextMode === 'auto' ? '自动' : '手动确认'}模式`)
-    if (res.data.data.should_resume && !streaming) {
-      streamJob(jobId)
+    try {
+      const res = await apiClient.patch<ApiResponse<{ job: CatalogingJob; should_resume: boolean }>>(`/projects/${projectId}/cataloging/${jobId}/mode`, {
+        execution_mode: nextMode,
+      })
+      if (activeJobIdRef.current !== jobId) return
+      setJob(res.data.data.job)
+      appendLog(`已切换为${nextMode === 'auto' ? '自动' : '手动确认'}模式`)
+      if (res.data.data.should_resume && !streaming) {
+        streamJob(jobId)
+      }
+    } catch (err: any) {
+      if (activeJobIdRef.current === jobId) {
+        setMode(previousMode)
+        message.error(err.message || '切换建档模式失败')
+      }
     }
   }
 
@@ -472,6 +488,7 @@ function CatalogingPage({ projectId, focusJobId, active = true }: CatalogingPage
     try {
       const res = await apiClient.post<ApiResponse<{ job: CatalogingJob }>>(`/projects/${projectId}/cataloging/${jobId}/pause`)
       if (activeJobIdRef.current !== jobId) return
+      stopProgressStream()
       setJob(res.data.data.job)
       setStreaming(false)
       await fetchJobs()
@@ -500,6 +517,7 @@ function CatalogingPage({ projectId, focusJobId, active = true }: CatalogingPage
     try {
       const res = await apiClient.post<ApiResponse<{ job: CatalogingJob }>>(`/projects/${projectId}/cataloging/${jobId}/cancel`)
       if (activeJobIdRef.current !== jobId) return
+      stopProgressStream()
       setJob(res.data.data.job)
       setStreaming(false)
       await fetchJobs()
@@ -511,12 +529,16 @@ function CatalogingPage({ projectId, focusJobId, active = true }: CatalogingPage
   const skipCurrent = async () => {
     if (!job) return
     const jobId = job.id
-    await apiClient.post<ApiResponse<unknown>>(`/projects/${projectId}/cataloging/${jobId}/skip-current`)
-    if (activeJobIdRef.current !== jobId) return
-    await fetchJob(jobId)
-    if (activeJobIdRef.current !== jobId) return
-    await fetchJobs()
-    streamJob(jobId)
+    try {
+      await apiClient.post<ApiResponse<unknown>>(`/projects/${projectId}/cataloging/${jobId}/skip-current`)
+      if (activeJobIdRef.current !== jobId) return
+      await fetchJob(jobId)
+      if (activeJobIdRef.current !== jobId) return
+      await fetchJobs()
+      streamJob(jobId)
+    } catch (err: any) {
+      if (activeJobIdRef.current === jobId) message.error(err.message || '跳过当前章节失败')
+    }
   }
 
   const updateCandidateDraft = (candidateId: string, value: string) => {
@@ -593,8 +615,8 @@ function CatalogingPage({ projectId, focusJobId, active = true }: CatalogingPage
         onStreamJob={streamJob}
       />
 
-      <Row gutter={16}>
-        <Col span={6}>
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={7}>
           <CatalogingSidebar
             chapters={chapters}
             selectedChapterIds={selectedChapterIds}
@@ -612,7 +634,7 @@ function CatalogingPage({ projectId, focusJobId, active = true }: CatalogingPage
             onLoadJob={loadJob}
           />
         </Col>
-        <Col span={18}>
+        <Col xs={24} lg={17}>
           <CatalogingCandidatesPanel
             projectId={projectId}
             job={job}

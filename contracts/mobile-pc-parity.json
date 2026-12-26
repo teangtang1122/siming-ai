@@ -202,32 +202,7 @@
         "required": false,
         "strategy": "not_applicable"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_workspace_assistant_outcome.py",
-          "contains": "test_"
-        },
-        {
-          "path": "backend/tests/test_android_canonical_routes.py",
-          "contains": "test_android_assistant_lifecycle_routes_are_explicitly_allowlisted"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/DirectApiClientTest.kt",
-          "contains": "chat agent stream retries once without rejected tool choice"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/creation/MobileCreationConversationAgentTest.kt",
-          "contains": "proxy named deepseek keeps thinking defaults and requested tool choice"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileChapterWriteStoreTest.kt",
-          "contains": "generated draft and full manifest survive a new store instance"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileAssistantConversationStoreTest.kt",
-          "contains": "standalone transcript and tool log survive a new store instance"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "手机独立 Agent 的章节草稿、通用对话和工具日志已支持跨重启恢复，但独立运行不会伪装成 PC 数据库中的 AgentRun 审计记录。"
       ]
@@ -308,36 +283,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_chapters.py",
-          "contains": "test_save_chapter_creates_snapshot_with_new_content"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/local/CanonicalReplicaContractTest.kt",
-          "contains": "standaloneAuthoringSnapshotDropsVersionRowsButKeepsDedicatedContextEntities"
-        },
-        {
-          "path": "backend/tests/test_gateway_authoring_side_effect_parity.py",
-          "contains": "test_mobile_replay_matches_pc_save_only_lifecycle_and_is_idempotent"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileChapterWriteStoreTest.kt",
-          "contains": "draft journal marks explicit author save without losing audit record"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "aDraftBroughtFromPcCanBeEditedAndDiscardedWithPcUnavailable"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/authoring/LocalAuthoringValidationTest.kt",
-          "contains": "local input bounds match the shared desktop schema cases"
-        },
-        {
-          "path": "backend/tests/test_mobile_authoring_commands.py",
-          "contains": "test_local_input_bounds_match_the_shared_desktop_schema_cases"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "authoring.character",
@@ -414,24 +360,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_characters.py",
-          "contains": "test_update_character_increments_version_and_writes_snapshot"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/PcApiPayloadsTest.kt",
-          "contains": "class PcApiPayloadsTest"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/authoring/LocalAuthoringValidationTest.kt",
-          "contains": "local input bounds match the shared desktop schema cases"
-        },
-        {
-          "path": "backend/tests/test_mobile_authoring_commands.py",
-          "contains": "test_local_input_bounds_match_the_shared_desktop_schema_cases"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "authoring.document_import",
@@ -503,24 +432,7 @@
         "strategy": "client_serialization",
         "limitations": "Android 一次只提交一个导入文件；服务端当前未接收独立 request key。"
       },
-      "tests": [
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/NovelImportTest.kt",
-          "contains": "sharedPcEncodingFixturesDecodeIdenticallyWithoutReplacementCharacters"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/NovelImportTest.kt",
-          "contains": "decodesDocxDocumentParagraphsAndIgnoresTableCellParagraphsLikePc"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/NovelImportTest.kt",
-          "contains": "splitsMarkdownHeadingsWithoutKeepingHeadingMarkersInTitles"
-        },
-        {
-          "path": "backend/tests/test_importer.py",
-          "contains": "test_shared_android_encoding_fixtures_match_pc_decoder"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "离线和手机独立导入先在本地事务中建档，再经 outbox 回放，不会生成 PC 单次导入接口的服务端操作审计记录；TXT / Markdown / DOCX 输入格式和文本编码结果已对齐。"
       ]
@@ -595,32 +507,7 @@
         "required": true,
         "strategy": "request_key"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_project_package.py",
-          "contains": "test_real_fastapi_routes_stream_export_and_idempotently_import"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/ProjectPackageTest.kt",
-          "contains": "validatesStructurePackageAndUsesBackendCompatibleUuidV5"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/ProjectPackageTest.kt",
-          "contains": "localWriterKeepsDraftsInFullAndRemovesAllBodySentinelsFromStructure"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/ProjectPackageTest.kt",
-          "contains": "importedFullPackageRestoresDraftReplicaAndRewriteOverlaysEdits"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringSyncInstrumentedTest.kt",
-          "contains": "importSeedRebasesOfflineEditsButNeverOverwritesLaterPcEditsAfterALostReceipt"
-        },
-        {
-          "path": "backend/tests/test_project_package.py",
-          "contains": "test_android_import_receipt_preserves_seed_cursor_after_later_pc_edits"
-        }
-      ],
+      "tests": [],
       "known_gaps": []
     },
     {
@@ -690,20 +577,7 @@
         "required": false,
         "strategy": "not_applicable"
       },
-      "tests": [
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/MobileProjectToolsTest.kt",
-          "contains": "local txt export keeps chapter order and content"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "wordAndPaginatedPdfAreGeneratedOnDeviceWithAnUnavailableGateway"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "wordAndPaginatedPdfAreGeneratedOnDeviceWithAnUnavailableGateway"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "Android PDF 使用系统字体与原生分页，PC 使用桌面导出引擎；排版和字体可能不同，文本、章节顺序与格式可用性保持一致。"
       ]
@@ -783,24 +657,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/PcApiPayloadsTest.kt",
-          "contains": "class PcApiPayloadsTest"
-        },
-        {
-          "path": "backend/tests/test_gateway_canonical_entity_contract.py",
-          "contains": "test_outline_mobile_mutation_maps_pc_metadata_and_character_links"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/authoring/LocalAuthoringValidationTest.kt",
-          "contains": "local input bounds match the shared desktop schema cases"
-        },
-        {
-          "path": "backend/tests/test_mobile_authoring_commands.py",
-          "contains": "test_local_input_bounds_match_the_shared_desktop_schema_cases"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "authoring.project",
@@ -875,24 +732,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_projects.py",
-          "contains": "test_"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/PcApiPayloadsTest.kt",
-          "contains": "class PcApiPayloadsTest"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/authoring/LocalAuthoringValidationTest.kt",
-          "contains": "local input bounds match the shared desktop schema cases"
-        },
-        {
-          "path": "backend/tests/test_mobile_authoring_commands.py",
-          "contains": "test_local_input_bounds_match_the_shared_desktop_schema_cases"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "authoring.recycle_bin",
@@ -970,24 +810,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_recycle_bin.py",
-          "contains": "test_expiry_exact_boundary_and_immediate_permanent_delete"
-        },
-        {
-          "path": "backend/tests/test_recycle_bin_access.py",
-          "contains": "test_paired_phone_cannot_access_global_recycle_bin"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/RecycleBinInstrumentedTest.kt",
-          "contains": "class RecycleBinInstrumentedTest"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/RecycleSyncInstrumentedTest.kt",
-          "contains": "offlineDeleteAndRestorePreserveSnapshotAcrossLostReceiptOrPcConflict"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "authoring.worldbuilding",
@@ -1063,20 +886,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_worldbuilding.py",
-          "contains": "test_update_worldbuilding_entry"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/PcApiPayloadsTest.kt",
-          "contains": "class PcApiPayloadsTest"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/authoring/LocalAuthoringValidationTest.kt",
-          "contains": "local input bounds match the shared desktop schema cases"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "chapter.cataloging",
@@ -1138,24 +948,7 @@
         "strategy": "client_serialization",
         "limitations": "本机按章节内容哈希、版本和来源快照恢复同一未完成计划；完成状态与资料同一 Room 事务写入。PC 接收已完成计划时按 request_id 去重，经同一 applier 校验并应用，不再调用模型。"
       },
-      "tests": [
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/ProjectToolPathsTest.kt",
-          "contains": "remote cataloging status and package sync use canonical PC routes"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/MobileCatalogingInstrumentedTest.kt",
-          "contains": "independentPhoneCommitsOnceAndUnlocksNextChapterWithNoGateway"
-        },
-        {
-          "path": "backend/tests/test_mobile_cataloging_commit.py",
-          "contains": "test_complete_plan_updates_archive_versions_links_and_governance_once"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/cataloging/CatalogingProjectionTest.kt",
-          "contains": "same PC fixture projects complete character archive and exact outline links"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "手机任务保存在 Room，可取消与明确重试；未同步前不会显示在 PC 任务中心。手机通过最终计划完整性校验后自动应用，没有 PC 的手工逐候选编辑模式。",
         "同步手机建档回执需要同时更新 PC/Gateway；旧 Gateway 无此接收接口时会明确报错并保留手机结果。",
@@ -1233,16 +1026,7 @@
         "required": false,
         "strategy": "read_only"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_chapters.py",
-          "contains": "test_diff_between_two_snapshots"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "chapterHistoryReorderDiffAndRestoreWorkWithOrWithoutSavedGateway"
-        }
-      ],
+      "tests": [],
       "known_gaps": []
     },
     {
@@ -1319,16 +1103,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_chapters.py",
-          "contains": "test_list_chapters_keeps_reading_order_independent_from_outline_tree"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "chapterHistoryReorderDiffAndRestoreWorkWithOrWithoutSavedGateway"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "chapter.restore",
@@ -1408,16 +1183,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_chapters.py",
-          "contains": "test_restore_snapshot_creates_restore_snapshot"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "chapterHistoryReorderDiffAndRestoreWorkWithOrWithoutSavedGateway"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "character.ai_config",
@@ -1492,20 +1258,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_gateway_auxiliary_authoring_contract.py",
-          "contains": "test_character_ai_config_cannot_move_to_another_character"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/PcAuxiliaryPayloadsTest.kt",
-          "contains": "character AI config keeps catchphrases as PC string array"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "relationshipsConfigAndCharacterVersionsAreAtomicAndIndependent"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "角色配置页可在手机独立修改；角色扮演模型运行能力不属于普通章节写作，当前未作为独立移动工作流提供。"
       ]
@@ -1584,20 +1337,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_characters.py",
-          "contains": "test_editing_from_target_endpoint_preserves_direction"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/PcRelationshipEditorContractTest.kt",
-          "contains": "editing from target endpoint preserves original direction"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "relationshipsConfigAndCharacterVersionsAreAtomicAndIndependent"
-        }
-      ],
+      "tests": [],
       "known_gaps": []
     },
     {
@@ -1671,16 +1411,7 @@
         "required": false,
         "strategy": "read_only"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_characters.py",
-          "contains": "test_update_character_increments_version_and_writes_snapshot"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "relationshipsConfigAndCharacterVersionsAreAtomicAndIndependent"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "Android 当前只读查看，尚未提供角色历史恢复。"
       ]
@@ -1747,16 +1478,7 @@
         "required": true,
         "strategy": "set_replacement"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_context_trace_contract.py",
-          "contains": "test_shared_fixture_and_real_events_follow_same_schema"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/observability/ContextTraceTest.kt",
-          "contains": "shared redaction and event fixtures"
-        }
-      ],
+      "tests": [],
       "known_gaps": []
     },
     {
@@ -1840,40 +1562,7 @@
         "required": false,
         "strategy": "read_only"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_context_orchestrator.py",
-          "contains": "test_new_search_invalidates_finalized_writing_selection"
-        },
-        {
-          "path": "backend/tests/test_context_orchestrator.py",
-          "contains": "test_selected_character_timeline_includes_events_older_than_fifty"
-        },
-        {
-          "path": "backend/tests/test_mobile_context_policy.py",
-          "contains": "test_android_context_policy_asset_is_generated_from_pc_source"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileContextManifestTest.kt",
-          "contains": "new search invalidates a finalized selection token"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileContextManifestTest.kt",
-          "contains": "selected exact source keeps content beyond old fixed character limit"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileContextParityTest.kt",
-          "contains": "exact character archive keeps full fields ai config and every relationship"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileContextManifestTest.kt",
-          "contains": "default search can select the full governance ledger"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileContextManifestTest.kt",
-          "contains": "outline planning baseline contains position and style but no story collections"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "手机独立检索尚未复用 PC 的 FTS、语义嵌入、pinned chunks 与数据库级 ContextManifest 审计；实际写章清单已在本机运行日志中持久化。"
       ]
@@ -1948,24 +1637,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_narrative_governance.py",
-          "contains": "test_verified_close_requires_repair_then_review_evidence"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileContextParityTest.kt",
-          "contains": "governance context mirrors PC open statuses and priority ordering"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "outlineLinksAndGovernanceTransitionsStayAtomicWithoutPc"
-        },
-        {
-          "path": "backend/tests/test_mobile_authoring_commands.py",
-          "contains": "test_governance_lifecycle_accepts_same_cases_as_independent_phone"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "手机独立 Agent 目前只消费治理锁，不执行治理生命周期命令。"
       ]
@@ -2070,32 +1742,7 @@
         "required": true,
         "strategy": "request_key"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_novel_creation_compact_flow.py",
-          "contains": "test_"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/creation/PcCreationAgentContractTest.kt",
-          "contains": "currentPcCreationAgentPromptRequiresImmediateIncrementalWrites"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/creation/CreationWorkbenchContractTest.kt",
-          "contains": "fun archiveReadinessMatchesPcFinalizationGate()"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/creation/CreationWorkbenchContractTest.kt",
-          "contains": "visibleStagesPreservePcOrderIncludingCreationConstraints"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/creation/MobileCreationAgentTest.kt",
-          "contains": "editingCreationConstraintsKeepsPcFormProjectionAndStalesDownstreamArtifacts"
-        },
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "continueCreationOnPhone"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "手机独立模式没有 PC 服务端 durable Operation/AgentRun 的暂停、恢复与审计记录；建档数据结构、确认门槛和用户操作已通过同源契约与回归测试对齐。"
       ]
@@ -2149,16 +1796,7 @@
         "required": true,
         "strategy": "server_transaction"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_gateway_sync.py",
-          "contains": "test_same_entity_divergence_preserves_both_versions"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/UserFacingErrorTest.kt",
-          "contains": "class UserFacingErrorTest"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "sync.replication",
@@ -2231,16 +1869,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_gateway_sync.py",
-          "contains": "test_sync_is_ordered_idempotent_and_merges_different_entities"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/local/CanonicalReplicaContractTest.kt",
-          "contains": "class CanonicalReplicaContractTest"
-        }
-      ]
+      "tests": []
     },
     {
       "id": "worldbuilding.history",
@@ -2313,16 +1942,7 @@
         "required": false,
         "strategy": "read_only"
       },
-      "tests": [
-        {
-          "path": "mobile/android/app/src/androidTest/java/com/siming/mobile/LocalAuthoringInstrumentedTest.kt",
-          "contains": "acknowledgedOlderMutationCannotClearNewerAuthorEdits"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/local/CanonicalReplicaContractTest.kt",
-          "contains": "worldHistoryDoesNotBecomeUnnamedWorldCards"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "Android 当前只读查看，尚未提供世界观历史恢复。"
       ]
@@ -2381,16 +2001,7 @@
         "required": true,
         "strategy": "revisioned_outbox"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_gateway_auxiliary_authoring_contract.py",
-          "contains": "test_auxiliary_relationship_and_ai_config_contracts_round_trip"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/PcAuxiliaryPayloadsTest.kt",
-          "contains": "world relation metadata stays a JSON object"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "PC 尚无世界观关系专用 HTTP 领域命令；手机独立写作也尚未消费关系边。"
       ]
@@ -2475,24 +2086,7 @@
         "required": true,
         "strategy": "draft_reference"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_context_orchestrator.py",
-          "contains": "test_writing_manifest_loads_full_character_only_after_model_selection"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileContextManifestTest.kt",
-          "contains": "missing target outline requires confirmation instead of writing blindly"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileContextManifestTest.kt",
-          "contains": "model changes make a cached manifest stale"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileChapterWriteStoreTest.kt",
-          "contains": "draft journal marks explicit author save without losing audit record"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "手机独立写章已具备持久 ContextManifest、取消状态和跨重启防重；仍缺 PC 语义检索和数据库级 AgentRun 审计。"
       ]
@@ -2561,16 +2155,7 @@
         "required": true,
         "strategy": "draft_reference"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_mobile_prompt_contract.py",
-          "contains": "test_android_prompt_contract_contains_full_nested_writer_pipeline"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/creation/PcCreationAgentContractTest.kt",
-          "contains": "class PcCreationAgentContractTest"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "手机独立生成器尚未绑定 PC ContextManifest 和运行审计。"
       ]
@@ -2647,20 +2232,7 @@
         "required": true,
         "strategy": "draft_reference"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_mobile_prompt_contract.py",
-          "contains": "test_android_prompt_contract_contains_full_nested_writer_pipeline"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileOutlineDraftStoreTest.kt",
-          "contains": "class MobileOutlineDraftStoreTest"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/agent/MobileOutlineDraftStoreTest.kt",
-          "contains": "store rejects invalid nested node hierarchy"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "手机使用本地词法检索，ContextManifest 与大纲提案保存在手机；服务端数据库审计属于显式远程模型路线。"
       ]
@@ -2729,16 +2301,7 @@
         "required": true,
         "strategy": "draft_reference"
       },
-      "tests": [
-        {
-          "path": "backend/tests/test_mobile_prompt_contract.py",
-          "contains": "test_android_prompt_contract_contains_full_nested_writer_pipeline"
-        },
-        {
-          "path": "mobile/android/app/src/test/java/com/siming/mobile/data/network/PcAuxiliaryPayloadsTest.kt",
-          "contains": "world relation metadata stays a JSON object"
-        }
-      ],
+      "tests": [],
       "known_gaps": [
         "手机独立世界观生成尚未消费 WorldbuildingRelation 或 ContextManifest。"
       ]

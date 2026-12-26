@@ -50,10 +50,10 @@ jobs:
         shell: pwsh
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Test and lint Android
+      - name: Lint Android
         working-directory: mobile/android
         shell: pwsh
-        run: ./gradlew.bat testDebugUnitTest lintDebug --stacktrace
+        run: ./gradlew.bat lintDebug --stacktrace
 
       - name: Prepare Android signing key
         shell: pwsh

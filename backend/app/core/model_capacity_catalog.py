@@ -117,6 +117,12 @@ _CAPACITIES: dict[tuple[str, str], KnownModelCapacity] = {
     ),
     # https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
     # The official Flash aliases are still served; keep their exact request IDs.
+    ("deepseek", "deepseek-chat"): _capacity(
+        128_000, 8_192, _DEEPSEEK
+    ),
+    ("deepseek", "deepseek-reasoner"): _capacity(
+        128_000, 65_536, _DEEPSEEK
+    ),
     ("deepseek", "deepseek-flash"): _capacity(
         1_000_000, 384_000, _DEEPSEEK
     ),

@@ -71,10 +71,20 @@ internal object ModelRequestPolicy {
     fun outputLimitField(config: DirectApiConfig): String =
         endpoint(config, DirectApiConfig.PROTOCOL_CHAT_COMPLETIONS)?.get("output_limit_field")?.jsonPrimitive?.content ?: "max_tokens"
 
-    fun toolChoice(config: DirectApiConfig, requested: String?): String? =
-        requested.takeUnless {
-            endpoint(config, config.protocol)?.get("supports_tool_choice")?.jsonPrimitive?.boolean == false
+    fun toolChoice(
+        config: DirectApiConfig,
+        requested: String?,
+        protocol: String = config.protocol,
+    ): String? {
+        val resolved = if (protocol == DirectApiConfig.PROTOCOL_RESPONSES) {
+            DirectApiConfig.PROTOCOL_RESPONSES
+        } else {
+            DirectApiConfig.PROTOCOL_CHAT_COMPLETIONS
         }
+        return requested.takeUnless {
+            endpoint(config, resolved)?.get("supports_tool_choice")?.jsonPrimitive?.boolean == false
+        }
+    }
 
     fun extraBody(
         config: DirectApiConfig,
@@ -82,6 +92,11 @@ internal object ModelRequestPolicy {
         extraBody: JsonObject?,
         textOnly: Boolean,
     ): JsonObject? {
+        val resolved = if (protocol == DirectApiConfig.PROTOCOL_RESPONSES) {
+            DirectApiConfig.PROTOCOL_RESPONSES
+        } else {
+            DirectApiConfig.PROTOCOL_CHAT_COMPLETIONS
+        }
         val internal = definition.getValue("internal_parameters").jsonArray.map { it.jsonPrimitive.content }.toSet()
         val payload = (extraBody.orEmpty() + config.modelRequestParameters[config.model.trim()].orEmpty()).filterKeys {
             it !in internal && !it.startsWith("moshu_") && !it.startsWith("local_cli_")
@@ -89,7 +104,7 @@ internal object ModelRequestPolicy {
         val mode = if (extraBody?.get("moshu_task_type")?.jsonPrimitive?.content == "cataloging") {
             "cataloging"
         } else if (textOnly) "text" else "tools"
-        val policy = endpoint(config, protocol)
+        val policy = endpoint(config, resolved)
         val modes = policy?.get("non_thinking_modes")?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
         val defaults = if (mode in modes && payload.keys.none { it in explicitThinkingFields }) {
             policy?.get("non_thinking_body")?.jsonObject.orEmpty()

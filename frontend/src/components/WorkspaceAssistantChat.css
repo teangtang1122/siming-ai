@@ -291,6 +291,14 @@
 }
 
 /* ── Messages area ── */
+.workspace-assistant-messages-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
 .workspace-assistant-messages {
   background: var(--ant-color-bg-layout);
   border: 1px solid var(--ant-color-border-secondary);
@@ -299,7 +307,6 @@
   min-height: 0;
   overflow-y: auto;
   padding: 10px;
-  position: relative;
 }
 
 .workspace-assistant-message {

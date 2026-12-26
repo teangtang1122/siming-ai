@@ -229,16 +229,20 @@ def search_chunks(
 
     results_by_id: dict[str, dict] = {}
 
+    fts_used = False
     if use_fts and detect_fts5_available(db) and fts_terms:
         fts_query = _build_fts_query(fts_terms)
         fts_results = _search_fts(db, project_id, fts_query, source_types, limit * 2)
+        if fts_results:
+            fts_used = True
         for r in fts_results:
             cid = r["chunk_id"]
             if cid not in results_by_id or r["score"] > results_by_id[cid]["score"]:
                 results_by_id[cid] = r
 
-    if like_terms:
-        like_results = _search_like(db, project_id, like_terms, source_types, limit * 2)
+    fallback_terms = like_terms if fts_used else all_terms
+    if fallback_terms:
+        like_results = _search_like(db, project_id, fallback_terms, source_types, limit * 2)
         for r in like_results:
             cid = r["chunk_id"]
             if cid in results_by_id:
@@ -247,7 +251,7 @@ def search_chunks(
             else:
                 results_by_id[cid] = r
 
-    if not results_by_id and not use_fts:
+    if not results_by_id:
         results_by_id = {
             r["chunk_id"]: r
             for r in _search_like_only(db, project_id, all_terms, source_types, limit * 2)

@@ -17,10 +17,12 @@ class SyncWorker(
     context: Context,
     parameters: WorkerParameters,
 ) : CoroutineWorker(context, parameters) {
-    override suspend fun doWork(): Result = runCatching {
+    override suspend fun doWork(): Result = try {
         SimingRepository(applicationContext).syncNow()
         Result.success()
-    }.getOrElse { error ->
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (error: Exception) {
         if (runAttemptCount < 5) Result.retry() else Result.failure(
             androidx.work.workDataOf("error" to (error.message ?: "同步失败")),
         )

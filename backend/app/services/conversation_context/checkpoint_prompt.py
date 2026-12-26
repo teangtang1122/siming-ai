@@ -27,6 +27,7 @@ _NAVIGATION_FIELDS = (
     "next_context_needed",
 )
 _PURPOSE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_MAX_PURPOSE_LENGTH = 64
 _MAX_NAVIGATION_ITEMS = 24
 _MAX_NAVIGATION_TEXT = 1_000
 
@@ -58,8 +59,7 @@ class CheckpointNavigationProposal:
 def checkpoint_navigation_json_schema() -> dict[str, Any]:
     string_array = {
         "type": "array",
-        "maxItems": _MAX_NAVIGATION_ITEMS,
-        "items": {"type": "string", "maxLength": _MAX_NAVIGATION_TEXT},
+        "items": {"type": "string"},
     }
     return {
         "name": "conversation_checkpoint_navigation",
@@ -74,13 +74,13 @@ def checkpoint_navigation_json_schema() -> dict[str, Any]:
                 "prior_author_quote_states",
             ],
             "properties": {
-                "schema": {"const": CHECKPOINT_NAVIGATION_SCHEMA},
+                "schema": {"type": "string", "enum": [CHECKPOINT_NAVIGATION_SCHEMA]},
                 "semantic_navigation": {
                     "type": "object",
                     "additionalProperties": False,
                     "required": ["authority", *_NAVIGATION_FIELDS],
                     "properties": {
-                        "authority": {"const": "non_authoritative_navigation"},
+                        "authority": {"type": "string", "enum": ["non_authoritative_navigation"]},
                         **{field: string_array for field in _NAVIGATION_FIELDS},
                     },
                 },
@@ -91,13 +91,10 @@ def checkpoint_navigation_json_schema() -> dict[str, Any]:
                         "additionalProperties": False,
                         "required": ["message_id", "start_char", "end_char", "purpose"],
                         "properties": {
-                            "message_id": {"type": "string", "minLength": 1},
-                            "start_char": {"type": "integer", "minimum": 0},
-                            "end_char": {"type": "integer", "minimum": 1},
-                            "purpose": {
-                                "type": "string",
-                                "pattern": _PURPOSE_PATTERN.pattern,
-                            },
+                            "message_id": {"type": "string"},
+                            "start_char": {"type": "integer"},
+                            "end_char": {"type": "integer"},
+                            "purpose": {"type": "string"},
                         },
                     },
                 },
@@ -114,14 +111,11 @@ def checkpoint_navigation_json_schema() -> dict[str, Any]:
                             "status",
                         ],
                         "properties": {
-                            "message_id": {"type": "string", "minLength": 1},
-                            "start_char": {"type": "integer", "minimum": 0},
-                            "end_char": {"type": "integer", "minimum": 1},
-                            "quote_sha256": {
-                                "type": "string",
-                                "pattern": "^[0-9a-f]{64}$",
-                            },
-                            "status": {"enum": ["active", "superseded"]},
+                            "message_id": {"type": "string"},
+                            "start_char": {"type": "integer"},
+                            "end_char": {"type": "integer"},
+                            "quote_sha256": {"type": "string"},
+                            "status": {"type": "string", "enum": ["active", "superseded"]},
                         },
                     },
                 },
@@ -233,12 +227,40 @@ def build_checkpoint_repair_messages(
     ]
 
 
+def _extract_json_object_text(raw: str) -> str:
+    cleaned = str(raw or "").strip()
+    if not cleaned:
+        return ""
+    if cleaned.startswith("```"):
+        fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, flags=re.IGNORECASE)
+        if fenced:
+            cleaned = fenced.group(1).strip()
+    try:
+        json.loads(cleaned)
+        return cleaned
+    except ValueError:
+        pass
+    fenced = re.search(r"```(?:json)?\s*(\{[\s\S]*\})\s*```", cleaned, flags=re.IGNORECASE)
+    if fenced:
+        return fenced.group(1).strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end > start:
+        return cleaned[start : end + 1].strip()
+    return cleaned
+
+
+def _normalize_purpose(value: Any) -> str:
+    if not isinstance(value, str):
+        _failed("author quote purpose 必须是字符串")
+    normalized = value.strip()
+    if not normalized or len(normalized) > _MAX_PURPOSE_LENGTH:
+        _failed("author quote purpose 长度无效")
+    return normalized
+
+
 def parse_checkpoint_navigation(text: str) -> CheckpointNavigationProposal:
-    cleaned = str(text or "").strip()
-    if cleaned.startswith("```json") and cleaned.endswith("```"):
-        cleaned = cleaned[7:-3].strip()
-    elif cleaned.startswith("```") and cleaned.endswith("```"):
-        cleaned = cleaned[3:-3].strip()
+    cleaned = _extract_json_object_text(text)
     try:
         payload = json.loads(cleaned)
     except (TypeError, ValueError) as exc:
@@ -248,52 +270,49 @@ def parse_checkpoint_navigation(text: str) -> CheckpointNavigationProposal:
         ) from exc
     if not isinstance(payload, Mapping):
         _failed("checkpoint 输出必须是 JSON 对象")
-    if set(payload) != {
-        "schema",
-        "semantic_navigation",
-        "author_quote_positions",
-        "prior_author_quote_states",
-    }:
-        _failed("checkpoint 输出字段不符合固定 Schema")
-    if payload.get("schema") != CHECKPOINT_NAVIGATION_SCHEMA:
+    if "semantic_navigation" not in payload:
+        _failed("checkpoint 输出缺少 semantic_navigation")
+    schema_value = payload.get("schema")
+    if schema_value is not None and schema_value != CHECKPOINT_NAVIGATION_SCHEMA:
         _failed("checkpoint navigation schema 不受支持")
 
     raw_navigation = payload.get("semantic_navigation")
     if not isinstance(raw_navigation, Mapping):
         _failed("semantic_navigation 必须是对象")
-    if set(raw_navigation) != {"authority", *_NAVIGATION_FIELDS}:
-        _failed("semantic_navigation 字段不完整")
-    if raw_navigation.get("authority") != "non_authoritative_navigation":
+    authority = raw_navigation.get("authority")
+    if authority is not None and authority != "non_authoritative_navigation":
         _failed("semantic_navigation 不得声明权威性")
     navigation_values: dict[str, tuple[str, ...]] = {}
     for field in _NAVIGATION_FIELDS:
-        value = raw_navigation.get(field)
-        if not isinstance(value, list) or len(value) > _MAX_NAVIGATION_ITEMS:
-            _failed(f"{field} 必须是有界字符串数组")
+        value = raw_navigation.get(field, [])
+        if value is None:
+            value = []
+        if not isinstance(value, list):
+            _failed(f"{field} 必须是字符串数组")
         items: list[str] = []
-        for item in value:
-            if not isinstance(item, str) or not item.strip() or len(item) > _MAX_NAVIGATION_TEXT:
+        for item in value[:_MAX_NAVIGATION_ITEMS]:
+            if not isinstance(item, str):
                 _failed(f"{field} 包含无效文本")
-            items.append(item.strip())
+            trimmed = item.strip()
+            if not trimmed:
+                continue
+            items.append(trimmed[:_MAX_NAVIGATION_TEXT])
         navigation_values[field] = tuple(items)
 
-    raw_positions = payload.get("author_quote_positions")
+    raw_positions = payload.get("author_quote_positions", [])
+    if raw_positions is None:
+        raw_positions = []
     if not isinstance(raw_positions, list):
         _failed("author_quote_positions 必须是数组")
     positions: list[AuthorQuotePosition] = []
     seen: set[tuple[str, int, int]] = set()
     for item in raw_positions:
-        if not isinstance(item, Mapping) or set(item) != {
-            "message_id",
-            "start_char",
-            "end_char",
-            "purpose",
-        }:
+        if not isinstance(item, Mapping):
             _failed("author quote position 字段无效")
         message_id = item.get("message_id")
         start = item.get("start_char")
         end = item.get("end_char")
-        purpose = item.get("purpose")
+        purpose = _normalize_purpose(item.get("purpose", "active_constraint"))
         if (
             not isinstance(message_id, str)
             or not message_id
@@ -303,35 +322,30 @@ def parse_checkpoint_navigation(text: str) -> CheckpointNavigationProposal:
             or isinstance(end, bool)
             or start < 0
             or end <= start
-            or not isinstance(purpose, str)
-            or not _PURPOSE_PATTERN.fullmatch(purpose)
         ):
             _failed("author quote position 值无效")
         identity = (message_id, start, end)
         if identity in seen:
-            _failed("author quote position 重复")
+            continue
         seen.add(identity)
         positions.append(AuthorQuotePosition(message_id, start, end, purpose))
 
-    raw_prior_states = payload.get("prior_author_quote_states")
+    raw_prior_states = payload.get("prior_author_quote_states", [])
+    if raw_prior_states is None:
+        raw_prior_states = []
     if not isinstance(raw_prior_states, list):
         _failed("prior_author_quote_states 必须是数组")
     prior_states: list[PriorAuthorQuoteDecision] = []
     seen_prior: set[tuple[str, int, int]] = set()
     for item in raw_prior_states:
-        if not isinstance(item, Mapping) or set(item) != {
-            "message_id",
-            "start_char",
-            "end_char",
-            "quote_sha256",
-            "status",
-        }:
+        if not isinstance(item, Mapping):
             _failed("prior author quote state 字段无效")
         message_id = item.get("message_id")
         start = item.get("start_char")
         end = item.get("end_char")
         quote_hash = item.get("quote_sha256")
         status = item.get("status")
+        normalized_hash = "" if quote_hash is None else str(quote_hash).strip().lower()
         if (
             not isinstance(message_id, str)
             or not message_id
@@ -341,8 +355,7 @@ def parse_checkpoint_navigation(text: str) -> CheckpointNavigationProposal:
             or isinstance(end, bool)
             or start < 0
             or end <= start
-            or not isinstance(quote_hash, str)
-            or not re.fullmatch(r"[0-9a-f]{64}", quote_hash)
+            or (normalized_hash and not re.fullmatch(r"[0-9a-f]{64}", normalized_hash))
             or status not in {"active", "superseded"}
         ):
             _failed("prior author quote state 值无效")
@@ -355,7 +368,7 @@ def parse_checkpoint_navigation(text: str) -> CheckpointNavigationProposal:
                 message_id=message_id,
                 start_char=start,
                 end_char=end,
-                quote_sha256=quote_hash,
+                quote_sha256=normalized_hash,
                 status=status,
             )
         )
@@ -380,7 +393,8 @@ def materialize_author_quotes(
         message = by_id.get(position.message_id)
         if message is None or message.role is not ConversationRole.USER:
             _failed("author quote 必须引用本段 user 来源消息")
-        if position.end_char > len(message.content):
+        content_len = len(message.content)
+        if position.end_char > content_len:
             _failed("author quote 位置超过来源消息")
         exact = message.content[position.start_char : position.end_char]
         if not exact:
@@ -422,7 +436,7 @@ def rollup_author_quotes(
     seen: set[tuple[str, int, int]] = set()
     for identity, quote in previous_by_identity.items():
         decision = decision_by_identity[identity]
-        if decision.quote_sha256 != quote.quote_sha256:
+        if decision.quote_sha256 and decision.quote_sha256 != quote.quote_sha256:
             _failed("prior author quote hash 与服务端已验证原话不一致")
         rolled.append(
             AuthorQuote(

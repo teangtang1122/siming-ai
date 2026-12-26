@@ -20,6 +20,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   RobotOutlined,
+  SettingOutlined,
   BulbOutlined,
   ClockCircleOutlined,
   CompassOutlined,
@@ -293,6 +294,15 @@ function ProjectWorkspace() {
             <div className="project-workspace-actions">
               <PageNavigation />
               <span id="global-operation-nav-slot" className="global-operation-nav-slot" />
+              <Tooltip title="系统设置">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<SettingOutlined />}
+                  aria-label="系统设置"
+                  onClick={() => navigate('/settings')}
+                />
+              </Tooltip>
               <ThemeSwitcher />
               <Tooltip title={aiCollapsed ? '展开 AI 助手' : '收起 AI 助手'}>
                 <Button

@@ -172,5 +172,21 @@ def restore_checkpoint(
     except ValueError as exc:
         db.rollback()
         raise NotFoundError(str(exc)) from exc
+    if row.chapter_id and row.chapter_snapshot_id:
+        from ..modules.story.infrastructure.content_sync import (
+            ContentSyncIntent,
+            ContentSyncTarget,
+            enqueue_content_sync,
+        )
+
+        enqueue_content_sync(
+            db,
+            ContentSyncIntent(
+                project_id=project_id,
+                target=ContentSyncTarget.CHAPTER,
+                entity_id=row.chapter_id,
+                source="narrative_checkpoint_restore",
+            ),
+        )
     commit_session(db)
     return ApiResponse.success(data={"id": row.id, "sequence": row.sequence, "label": row.label}, message="叙事状态已回滚")

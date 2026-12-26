@@ -395,44 +395,53 @@ suspend fun cancelCataloging(
                         .header("Accept", "text/event-stream")
                         .post(json.encodeToString(reconnectPayload).toRequestBody(JSON_MEDIA_TYPE))
                         .build()
-                    val response = client.newCall(request).execute()
+                    val call = client.newCall(request)
+                    val cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                        if (cause is CancellationException) call.cancel()
+                    }
                     try {
-                        if (response.code == 401 && !authenticatedRetry) {
-                            token = refresh(connection.baseUrl, token)
-                            authenticatedRetry = true
-                            continue
-                        }
-                        if (!response.isSuccessful) throw errorFrom(response.code, response.body?.string())
-                        val source = response.body?.source() ?: throw IOException("立项助手响应为空")
-                        while (!source.exhausted()) {
-                            val line = source.readUtf8Line() ?: break
-                            if (!line.startsWith("data:")) continue
-                            val raw = line.removePrefix("data:").trim()
-                            if (raw.isEmpty() || raw == "[DONE]") continue
-                            val event = json.parseToJsonElement(raw) as? JsonObject ?: continue
-                            afterSequence = maxOf(
-                                afterSequence,
-                                (event["sequence"] as? JsonPrimitive)?.longOrNull ?: 0L,
-                            )
-                            onEvent(event)
-                            val type = (event["type"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                            val message = (event["message"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                            when (type) {
-                                "complete" -> return@withContext event["data"] as? JsonObject
-                                    ?: throw GatewayHttpException(502, "立项助手完成事件缺少结果")
-                                "error" -> throw GatewayHttpException(
-                                    422,
-                                    message.ifBlank { "立项助手处理失败" },
-                                )
-                                "cancelled" -> throw kotlinx.coroutines.CancellationException(
-                                    message.ifBlank { "本轮立项已取消" },
-                                )
+                        call.execute().use { response ->
+                            if (response.code == 401 && !authenticatedRetry) {
+                                token = refresh(connection.baseUrl, token)
+                                authenticatedRetry = true
+                                return@use
                             }
+                            if (!response.isSuccessful) throw errorFrom(response.code, response.body?.string())
+                            val source = response.body?.source() ?: throw IOException("立项助手响应为空")
+                            while (!source.exhausted()) {
+                                if (currentCoroutineContext()[Job]?.isActive == false) {
+                                    throw kotlinx.coroutines.CancellationException("本轮立项已取消")
+                                }
+                                val line = source.readUtf8Line() ?: break
+                                if (!line.startsWith("data:")) continue
+                                val raw = line.removePrefix("data:").trim()
+                                if (raw.isEmpty() || raw == "[DONE]") continue
+                                val event = runCatching { json.parseToJsonElement(raw) as? JsonObject }
+                                    .getOrNull() ?: continue
+                                afterSequence = maxOf(
+                                    afterSequence,
+                                    (event["sequence"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                                )
+                                onEvent(event)
+                                val type = (event["type"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                                val message = (event["message"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                                when (type) {
+                                    "complete" -> return@withContext event["data"] as? JsonObject
+                                        ?: throw GatewayHttpException(502, "立项助手完成事件缺少结果")
+                                    "error" -> throw GatewayHttpException(
+                                        422,
+                                        message.ifBlank { "立项助手处理失败" },
+                                    )
+                                    "cancelled" -> throw kotlinx.coroutines.CancellationException(
+                                        message.ifBlank { "本轮立项已取消" },
+                                    )
+                                }
+                            }
+                            lastDisconnect = IOException("立项助手流提前结束")
+                            return@reconnect
                         }
-                        lastDisconnect = IOException("立项助手流提前结束")
-                        break
                     } finally {
-                        response.close()
+                        cancellationHandle?.dispose()
                     }
                 }
             } catch (error: kotlinx.coroutines.CancellationException) {
@@ -440,6 +449,9 @@ suspend fun cancelCataloging(
             } catch (error: GatewayHttpException) {
                 throw error
             } catch (error: IOException) {
+                if (currentCoroutineContext()[Job]?.isActive == false) {
+                    throw kotlinx.coroutines.CancellationException("本轮立项已取消")
+                }
                 lastDisconnect = error
                 return@reconnect
             }

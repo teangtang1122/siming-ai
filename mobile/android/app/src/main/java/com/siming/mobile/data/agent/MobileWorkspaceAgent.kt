@@ -8,6 +8,7 @@ import com.siming.mobile.data.network.DirectAgentTurn
 import com.siming.mobile.data.network.DirectAgentToolCall
 import com.siming.mobile.data.network.DirectApiClient
 import com.siming.mobile.data.network.DirectApiConfig
+import com.siming.mobile.data.network.DirectToolArgumentsException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
@@ -180,6 +181,7 @@ internal class MobileWorkspaceAgent(
         var categorySelected = false
         var consecutiveCapacityRejections = 0
         var nativeToolNameRejections = 0
+        var nativeToolArgumentRejections = 0
         while (true) {
             val scopedTools = contract.toolSchemas(activeCategories)
             val requestToolChoice = if (categorySelected) "auto" else "required"
@@ -206,22 +208,63 @@ internal class MobileWorkspaceAgent(
             )
             var streamedContent = false
             var streamedReasoning = false
-            val turn = directApi.streamAgentTurn(
-                config = config,
-                messages = providerMessages(prepared.rendered.messages),
-                tools = scopedTools,
-                toolChoice = requestToolChoice,
-                maxOutputTokens = config.maxOutputTokens,
-                temperature = 0.3,
-                onContentDelta = { delta ->
-                    streamedContent = true
-                    onEvent(event(type = "content_delta", delta = delta))
-                },
-                onReasoningDelta = { delta ->
-                    streamedReasoning = true
-                    onEvent(event(type = "reasoning_delta", delta = delta))
-                },
-            )
+            val turn = try {
+                directApi.streamAgentTurn(
+                    config = config,
+                    messages = providerMessages(prepared.rendered.messages),
+                    tools = scopedTools,
+                    toolChoice = requestToolChoice,
+                    maxOutputTokens = config.maxOutputTokens,
+                    temperature = 0.3,
+                    onContentDelta = { delta ->
+                        streamedContent = true
+                        onEvent(event(type = "content_delta", delta = delta))
+                    },
+                    onReasoningDelta = { delta ->
+                        streamedReasoning = true
+                        onEvent(event(type = "reasoning_delta", delta = delta))
+                    },
+                )
+            } catch (error: DirectToolArgumentsException) {
+                currentConversation = consumeDeliveredTransactions(
+                    projectId = projectId,
+                    turnContext = turnContext,
+                    conversation = currentConversation,
+                    deliveredTransactions = deliveredTransactions,
+                    executionLedger = executionLedger,
+                )
+                nativeToolArgumentRejections += 1
+                val rejection = rejectMobileInvalidToolArgumentsBatch(
+                    error = error,
+                    offeredToolNames = scopedToolNames(scopedTools),
+                    requestBudget = prepared.budget,
+                    rejectionCount = nativeToolArgumentRejections,
+                    idPrefix = "tool",
+                )
+                persistRejectedMobileNativeToolBatch(
+                    conversationStore = conversationStore,
+                    projectId = projectId,
+                    turnContext = turnContext,
+                    transaction = rejection.transaction,
+                    recoveryFits = rejection.recoveryFits,
+                    terminalError = rejection.failure,
+                ) { runtime ->
+                    deliveredTransactions.clear()
+                    deliveredTransactions += runtime.activeTransactions
+                    onEvent(
+                        event(
+                            type = "status",
+                            detail = "模型返回的工具参数 JSON 格式有误，整批未执行；" +
+                                if (rejection.recoveryFits) {
+                                    "正在让模型自动修正（$nativeToolArgumentRejections/2）"
+                                } else {
+                                    "自动修正已停止。"
+                                },
+                        ),
+                    )
+                }
+                continue
+            }
             if (!streamedReasoning && turn.reasoningContent.isNotBlank()) {
                 onEvent(event(type = "reasoning_delta", delta = turn.reasoningContent))
             }
@@ -1748,11 +1791,15 @@ internal class MobileWorkspaceAgent(
                 },
             ).trim()
         } catch (error: CancellationException) {
-            chapterWriteStore.transition(
-                checkpointRun.copy(content = checkpointContent),
-                MobileChapterWriteState.CANCELLED,
-                error = "用户取消生成；已保存文字检查点，未写入章节。",
-            )
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching {
+                    chapterWriteStore.transition(
+                        checkpointRun.copy(content = checkpointContent),
+                        MobileChapterWriteState.CANCELLED,
+                        error = "用户取消生成；已保存文字检查点，未写入章节。",
+                    )
+                }
+            }
             throw error
         } catch (error: Exception) {
             chapterWriteStore.transition(

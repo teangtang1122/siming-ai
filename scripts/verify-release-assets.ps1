@@ -19,7 +19,14 @@ foreach ($AssetPath in @($ExePath, $ManifestPath, $ShaPath)) {
 }
 
 $Manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
-$ActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $ExePath).Hash.ToLowerInvariant()
+$Stream = [System.IO.File]::OpenRead($ExePath)
+$Hasher = [System.Security.Cryptography.SHA256]::Create()
+try {
+  $ActualSha = ([System.BitConverter]::ToString($Hasher.ComputeHash($Stream))).Replace("-", "").ToLowerInvariant()
+} finally {
+  $Hasher.Dispose()
+  $Stream.Dispose()
+}
 $ShaTokens = ((Get-Content -LiteralPath $ShaPath -TotalCount 1).Trim() -split '\s+')
 
 if ($ShaTokens.Count -lt 2 -or $ShaTokens[1] -ne "$AppName.exe") {

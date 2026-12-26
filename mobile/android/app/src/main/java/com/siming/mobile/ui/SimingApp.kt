@@ -570,7 +570,9 @@ private fun ProjectScreen(
     }
 
     if (creatingChapter || chapterEditor != null) {
-        val activeChapter = chapterEditor
+        val activeChapter = chapterEditor?.let { current ->
+            records.firstOrNull { it.entityId == current.entityId } ?: current
+        }
         ChapterEditorScreen(
             projectId = project.projectId,
             chapter = activeChapter,
@@ -596,7 +598,12 @@ private fun ProjectScreen(
     }
 
     if (outlineTarget != null) {
-    val activeOutlineTarget = requireNotNull(outlineTarget)
+    val activeOutlineTarget = requireNotNull(outlineTarget).let { target ->
+        target.record?.let { current ->
+            val live = outlineRecords.firstOrNull { it.entityId == current.entityId } ?: current
+            target.copy(record = live)
+        } ?: target
+    }
     OutlineDetailScreen(
         projectId = project.projectId,
         target = activeOutlineTarget,
@@ -610,10 +617,13 @@ private fun ProjectScreen(
 
 if (narrativeTarget != null) {
     val activeNarrativeTarget = requireNotNull(narrativeTarget)
+    val liveNarrativeRecord = activeNarrativeTarget.record?.let { current ->
+        records.firstOrNull { it.entityId == current.entityId } ?: current
+    }
     NarrativeDetailScreen(
         projectId = project.projectId,
         entityType = activeNarrativeTarget.entityType,
-        record = activeNarrativeTarget.record,
+        record = liveNarrativeRecord,
         viewModel = viewModel,
         onBack = { narrativeTarget = null },
     )
@@ -622,28 +632,33 @@ if (narrativeTarget != null) {
 
 if (referenceTarget != null) {
     val target = requireNotNull(referenceTarget)
+    val liveRefRecord = target.record?.let { current ->
+        records.firstOrNull { it.entityId == current.entityId } ?: current
+    }
     when (target.entityType) {
         "character" -> CharacterDetailScreen(
             projectId = project.projectId,
-            character = target.record,
+            character = liveRefRecord,
             viewModel = viewModel,
             onBack = { referenceTarget = null },
-            onAdvanced = target.record?.let { record ->
+            onAdvanced = liveRefRecord?.let { record ->
                 { advanced = EditorTarget("character", record) }
             },
         )
         "world" -> WorldDetailScreen(
             projectId = project.projectId,
-            entry = target.record,
+            entry = liveRefRecord,
             viewModel = viewModel,
             onBack = { referenceTarget = null },
-            onAdvanced = target.record?.let { record ->
+            onAdvanced = liveRefRecord?.let { record ->
                 { advanced = EditorTarget("world", record) }
             },
         )
     }
     advanced?.let { extra ->
-        val record = extra.record
+        val record = extra.record?.let { current ->
+            records.firstOrNull { it.entityId == current.entityId } ?: current
+        }
         if (record != null) {
             when (extra.entityType) {
                 "character" -> CharacterAdvancedDialog(
@@ -667,9 +682,15 @@ if (referenceTarget != null) {
 }
 
 if (editor != null) {
+        val currentEditor = requireNotNull(editor)
+        val liveEditor = currentEditor.record?.let { current ->
+            val resolved = if (currentEditor.entityType == "project") project
+                else records.firstOrNull { it.entityId == current.entityId } ?: current
+            currentEditor.copy(record = resolved)
+        } ?: currentEditor
         RecordEditorScreen(
             projectId = project.projectId,
-            target = requireNotNull(editor),
+            target = liveEditor,
             viewModel = viewModel,
             onBack = { editor = null },
         )
@@ -701,6 +722,26 @@ if (editor != null) {
                     },
                 )
                 if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (ui.catalogingRunning && ui.catalogingProjectId == project.projectId && section != "tools") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        onClick = { section = "tools" },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "正在建档：${ui.catalogingCompleted}/${ui.catalogingTotal.coerceAtLeast(1)} 章 · 点击查看进度",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                }
             }
         },
         bottomBar = {

@@ -1,5 +1,5 @@
 import { ContextInspectorHost } from './features/contextInspector/ContextInspector'
-import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
+import { Routes, Route, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Alert, Layout, Spin } from 'antd'
 import { Suspense, lazy, useEffect } from 'react'
 import { useAppStore } from './stores'
@@ -19,6 +19,11 @@ const ModelCenterPage = lazy(() => import('./pages/ModelCenterPage'))
 const RecycleBinPage = lazy(() => import('./pages/RecycleBinPage'))
 
 const { Content } = Layout
+
+function ProjectWorkspaceRoute() {
+  const { projectId } = useParams<{ projectId: string }>()
+  return <ProjectWorkspace key={projectId || 'none'} />
+}
 
 /** Branded loading spinner */
 function LoadingScreen() {
@@ -150,7 +155,7 @@ function App() {
               <Route path="/" element={<DashboardPage />} />
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/novel-creation" element={<NovelCreationRedirect />} />
-              <Route path="/project/:projectId/*" element={<ProjectWorkspace />} />
+              <Route path="/project/:projectId/*" element={<ProjectWorkspaceRoute />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/about" element={<AboutPage />} />
               <Route path="/getting-started" element={<GettingStartedPage />} />

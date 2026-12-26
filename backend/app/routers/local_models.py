@@ -19,7 +19,7 @@ from app.architecture.uow import commit_session
 
 from ..ai.local_runtime_policy import local_runtime_disabled, local_runtime_disabled_message
 from ..core.crypto import encrypt
-from ..core.exceptions import ValidationError
+from ..core.exceptions import NotFoundError, ValidationError
 from ..core.legacy_env import get_compatible_env, set_compatible_env
 from ..core.response import ApiResponse
 from ..database.session import get_db
@@ -514,10 +514,10 @@ def update_adapter(adapter_id: str, payload: AdapterUpdateRequest, db: Session =
     store = local_model_store(db)
     item = store.adapter(adapter_id)
     if not item:
-        raise ValueError("适配器不存在")
+        raise NotFoundError("适配器不存在")
     model = store.model(item.base_model_key)
     if payload.enabled and item.base_model_sha256 and model and model.sha256 != item.base_model_sha256:
-        raise ValueError("适配器与当前基座模型哈希不兼容")
+        raise ValidationError("适配器与当前基座模型哈希不兼容")
     for field in ("enabled", "weight", "is_default_for_writing"):
         value = getattr(payload, field)
         if value is not None:
@@ -568,7 +568,7 @@ async def compare_adapters(payload: AdapterCompareRequest, db: Session = Depends
 def reveal_adapter_comparison(comparison_id: str):
     mapping = _ADAPTER_COMPARISONS.pop(comparison_id, None)
     if not mapping:
-        raise ValueError("对比结果不存在或已揭晓")
+        raise NotFoundError("对比结果不存在或已揭晓")
     return ApiResponse.success(data={"mapping": mapping})
 
 

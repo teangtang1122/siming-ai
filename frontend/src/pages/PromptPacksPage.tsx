@@ -231,6 +231,7 @@ function PromptPacksPage({ projectId }: PromptPacksPageProps) {
     if (!selectedPack) return
     contributionRequestGate.current.invalidate()
     promptRevisionRef.current += 1
+    setExporting(false)
     setEditedPrompt(selectedPack.system_prompt || '')
     setContribution(null)
   }
@@ -399,6 +400,7 @@ function PromptPacksPage({ projectId }: PromptPacksPageProps) {
                       detailRequestGate.current.invalidate()
                       contributionRequestGate.current.invalidate()
                       promptRevisionRef.current += 1
+                      setExporting(false)
                       setEditedPrompt(event.target.value)
                       setContribution(null)
                     }}

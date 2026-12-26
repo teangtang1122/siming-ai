@@ -1,4 +1,4 @@
-import { Button, Card, Progress, Space, Tag, Typography } from 'antd'
+import { Button, Card, Popconfirm, Progress, Space, Tag, Typography } from 'antd'
 import { StepForwardOutlined } from '@ant-design/icons'
 import type { CatalogingJob, CatalogingRun } from './catalogingTypes'
 import { catalogingStatusColor, catalogingStatusLabel } from './catalogingTypes'
@@ -145,8 +145,24 @@ function CatalogingJobControlCard({
           <PersistentActionBar label="作品建档操作">
             <Button onClick={onRetryCurrent}>重新生成当前章</Button>
             <Button onClick={onRepairPlanCurrent}>保留候选并修正</Button>
-            <Button danger onClick={onSkipCurrent}>显式跳过当前章节</Button>
-            <Button danger onClick={onCancelCurrentJob}>取消任务</Button>
+            <Popconfirm
+              title="跳过后本章将不会写入建档资料，确定跳过？"
+              okText="确认跳过"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={onSkipCurrent}
+            >
+              <Button danger>显式跳过当前章节</Button>
+            </Popconfirm>
+            <Popconfirm
+              title="确定取消当前建档任务？已保存正文不受影响。"
+              okText="确认取消"
+              cancelText="返回"
+              okButtonProps={{ danger: true }}
+              onConfirm={onCancelCurrentJob}
+            >
+              <Button danger>取消任务</Button>
+            </Popconfirm>
             <Button type="primary" icon={<StepForwardOutlined aria-hidden="true" />} onClick={onApplyPending}>
               写入并继续
             </Button>
@@ -156,14 +172,38 @@ function CatalogingJobControlCard({
           <PersistentActionBar label="作品建档恢复操作">
             <Button onClick={onRetryCurrent}>重新生成当前章</Button>
             <Button onClick={onRecoverCurrent}>使用候选项确认</Button>
-            <Button danger onClick={onSkipCurrent}>显式跳过当前章节</Button>
-            <Button danger onClick={onCancelCurrentJob}>取消任务</Button>
+            <Popconfirm
+              title="跳过后本章将不会写入建档资料，确定跳过？"
+              okText="确认跳过"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={onSkipCurrent}
+            >
+              <Button danger>显式跳过当前章节</Button>
+            </Popconfirm>
+            <Popconfirm
+              title="确定取消当前建档任务？已保存正文不受影响。"
+              okText="确认取消"
+              cancelText="返回"
+              okButtonProps={{ danger: true }}
+              onConfirm={onCancelCurrentJob}
+            >
+              <Button danger>取消任务</Button>
+            </Popconfirm>
             <Button type="primary" onClick={onRepairPlanCurrent}>保留候选并修正</Button>
           </PersistentActionBar>
         )}
         {['queued', 'running'].includes(job.status) && (
           <PersistentActionBar label="作品建档运行操作">
-            <Button danger onClick={onCancelCurrentJob}>取消任务</Button>
+            <Popconfirm
+              title="确定取消正在运行的建档任务？已保存正文不受影响。"
+              okText="确认取消"
+              cancelText="返回"
+              okButtonProps={{ danger: true }}
+              onConfirm={onCancelCurrentJob}
+            >
+              <Button danger>取消任务</Button>
+            </Popconfirm>
             {streaming ? (
               <Button onClick={onPauseCurrentJob}>暂停任务</Button>
             ) : (
@@ -173,7 +213,15 @@ function CatalogingJobControlCard({
         )}
         {job.status === 'paused' && (
           <PersistentActionBar label="作品建档暂停操作">
-            <Button danger onClick={onCancelCurrentJob}>取消任务</Button>
+            <Popconfirm
+              title="确定取消当前建档任务？"
+              okText="确认取消"
+              cancelText="返回"
+              okButtonProps={{ danger: true }}
+              onConfirm={onCancelCurrentJob}
+            >
+              <Button danger>取消任务</Button>
+            </Popconfirm>
             <Button type="primary" onClick={onResumeCurrentJob}>继续运行</Button>
           </PersistentActionBar>
         )}

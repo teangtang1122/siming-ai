@@ -676,7 +676,8 @@ internal fun OutlineDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf("volume" to "卷", "chapter" to "章", "section" to "节").forEach { (value, label) ->
-                        AssistChip(
+                        FilterChip(
+                            selected = nodeType == value,
                             onClick = {
                                 nodeType = value
                                 val candidateType = records.firstOrNull { it.entityId == parentId }?.formText("node_type")

@@ -612,6 +612,6 @@ def build_map_messages(chunk: str, index: int, options: dict, retry_tip: str = "
                 "{}{}\n\n"
                 "请严格按这个JSON结构输出，不要省略外层花括号：\n{}\n\n"
                 "分析以下小说文本片段（第{}段）：\n\n{}{}"
-            ).format(map_instructions(options), MAP_OUTPUT_RULES, MAP_JSON_TEMPLATE, index + 1, chunk[:4000], retry_tip),
+            ).format(map_instructions(options), MAP_OUTPUT_RULES, MAP_JSON_TEMPLATE, index + 1, chunk[:CHAPTER_CHUNK_THRESHOLD], retry_tip),
         },
     ]

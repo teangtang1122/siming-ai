@@ -102,13 +102,22 @@ internal fun CreationScreen(
     var dossierStage by rememberSaveable(ui.activeCreationId) { mutableStateOf<String?>(null) }
 
 
-    BackHandler(enabled = active != null) {
+    BackHandler(enabled = ui.activeCreationId != null) {
         if (showDossier) showDossier = false else viewModel.closeCreation()
     }
 
     when {
         ui.activeCreationId != null && active == null -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator()
+                Text("正在加载立项记录…", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = viewModel::closeCreation) {
+                    Text("返回列表")
+                }
+            }
         }
         active != null && showDossier -> CreationDossierWorkspace(
             initialStage = dossierStage,

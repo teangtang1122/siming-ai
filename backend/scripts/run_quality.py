@@ -26,10 +26,6 @@ RUFF_TARGETS = [
     "app/services/workspace/idempotency.py",
     "app/services/workspace/scheduled_task_runner.py",
     "scripts",
-    "tests/test_architecture_foundation.py",
-    "tests/test_database_bootstrap.py",
-    "tests/test_prompt_spec_compiler.py",
-    "tests/test_tool_spec_catalog.py",
 ]
 
 

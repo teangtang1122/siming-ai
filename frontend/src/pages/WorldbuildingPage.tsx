@@ -477,7 +477,13 @@ function WorldbuildingPage({ projectId }: WorldbuildingPageProps) {
 
           <Tabs
             activeKey={activeDimension}
-            onChange={(key) => setActiveDimension(key as Dimension)}
+            onChange={(key) => {
+              if (key === activeDimension) return
+              confirmLeave(() => {
+                cancelEdit()
+                setActiveDimension(key as Dimension)
+              })
+            }}
             style={{ padding: '0 16px 16px' }}
             items={DIMENSIONS.map((dimension) => ({
               key: dimension.key,

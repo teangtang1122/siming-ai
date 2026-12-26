@@ -269,8 +269,32 @@ def _projection_link_targets(
             if event:
                 world_ids.add(str(event.entry_id))
         if row.item_type == "chapter_link":
-            for name in payload.get("character_names") or []:
-                character = find_character_by_name_or_id(db, run.project_id, name)
+            from ...modules.continuity.domain.cataloging_contract import canonical_chapter_link_characters
+
+            link_characters = canonical_chapter_link_characters(payload)
+            if not link_characters:
+                link_characters = [
+                    {"name": item}
+                    for item in (payload.get("character_names") or [])
+                    if isinstance(item, str) and item.strip()
+                ]
+            for entry in link_characters:
+                explicit_id = entry.get("id") or entry.get("character_id")
+                if explicit_id:
+                    character = find_character_by_name_or_id(db, run.project_id, explicit_id)
+                    if character:
+                        character_ids.add(str(character.id))
+                    continue
+                name = entry.get("name")
+                if not name:
+                    continue
+                try:
+                    character = find_character_by_name_or_id(db, run.project_id, name)
+                except ValueError:
+                    # Two characters share the same name; the explicit target_id
+                    # from character_create/update/state_update already governs
+                    # which character belongs to this chapter.
+                    character = None
                 if character:
                     character_ids.add(str(character.id))
             for title in payload.get("worldbuilding_titles") or []:

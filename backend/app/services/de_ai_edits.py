@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from ..core.exceptions import LLMError
+from ..core.json_repair import parse_json_object
 from .de_ai_validation import count_de_ai_visible_characters
 
 
@@ -13,11 +13,8 @@ def apply_de_ai_edits(source: str, response: Any) -> tuple[str, int, int]:
     """Apply only unique, bounded, non-overlapping replacements from JSON."""
 
     raw = str(response or "").strip()
-    if raw.startswith("```"):
-        lines = raw.splitlines()
-        raw = "\n".join(lines[1:-1] if lines[-1].strip() == "```" else lines[1:])
     try:
-        payload = json.loads(raw)
+        payload = parse_json_object(raw)
     except (TypeError, ValueError) as exc:
         raise LLMError("去除 AI 味失败：模型没有返回合法的局部修订 JSON；原文未变") from exc
     edits = payload.get("edits") if isinstance(payload, dict) else None

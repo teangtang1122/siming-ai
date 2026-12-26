@@ -49,6 +49,15 @@ async def import_project_file_as_project(
     """Decode, split and persist a complete novel in one transaction."""
 
     parsed = parse_uploaded_file(file)
+    splits, method, needs_review, failed_blocks = await build_split_preview(
+        parsed["text"],
+        None,
+    )
+    if len(splits) > MAX_IMPORT_CHAPTERS:
+        raise ValidationError(
+            f"识别到 {len(splits)} 章，超过 {MAX_IMPORT_CHAPTERS} 章安全上限；"
+            "请检查章节标题格式后重试"
+        )
     title = Path(parsed["filename"]).stem.strip() or "导入作品"
     project_change = workspace.create(
         ProjectCreate(
@@ -57,16 +66,6 @@ async def import_project_file_as_project(
         ).model_dump()
     )
     project_id = str(project_change.data["id"])
-    splits, method, needs_review, failed_blocks = await build_split_preview(
-        parsed["text"],
-        None,
-    )
-    if len(splits) > MAX_IMPORT_CHAPTERS:
-        command.rollback()
-        raise ValidationError(
-            f"识别到 {len(splits)} 章，超过 {MAX_IMPORT_CHAPTERS} 章安全上限；"
-            "请检查章节标题格式后重试"
-        )
 
     chapters = execute_import(db, project_id, parsed["text"], splits, None)
     intents = [

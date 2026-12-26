@@ -602,7 +602,7 @@ async def get_creation_session(db: Session, project_id: str, args: dict[str, Any
     return {
         "tool": "get_creation_session",
         "status": "ok",
-        "detail": "Novel creation session overview loaded",
+        "detail": "已读取立项会话概览",
         "data": compact_creation_snapshot(session),
     }
 
@@ -614,7 +614,7 @@ async def get_creation_snapshot(db: Session, project_id: str, args: dict[str, An
     return {
         "tool": "get_creation_snapshot",
         "status": "ok",
-        "detail": "Creation snapshot loaded",
+        "detail": "已读取立项快照",
         "data": compact_creation_snapshot(session),
     }
 
@@ -627,7 +627,7 @@ async def get_creation_operation(db: Session, project_id: str, args: dict[str, A
     operation = get_operation_service().get(operation_id, include_events=True) if operation_id else None
     if not operation:
         return {"tool": "get_creation_operation", "status": "skipped", "detail": "Operation not found", "data": None}
-    return {"tool": "get_creation_operation", "status": "ok", "detail": "Creation operation loaded", "data": operation}
+    return {"tool": "get_creation_operation", "status": "ok", "detail": "已读取立项任务状态", "data": operation}
 
 
 async def patch_creation_session_tool(db: Session, project_id: str, args: dict[str, Any]) -> dict:
@@ -644,7 +644,7 @@ async def patch_creation_session_tool(db: Session, project_id: str, args: dict[s
         if int(session.revision or 0) == previous_revision:
             return {
                 "tool": "patch_creation_session", "status": "skipped",
-                "detail": "No session fields changed", "data": None,
+                "detail": "立项字段无变化", "data": None,
             }
         changed_fields = sorted(
             f"form.{field}" if key == "form" else str(key)
@@ -659,7 +659,7 @@ async def patch_creation_session_tool(db: Session, project_id: str, args: dict[s
         return {
             "tool": "patch_creation_session",
             "status": "ok",
-            "detail": "Creation session patched",
+            "detail": "立项基本资料已更新",
             "data": {
                 "session_id": session.id,
                 "revision": int(session.revision or 0),
@@ -689,7 +689,7 @@ async def get_creation_artifact(db: Session, project_id: str, args: dict[str, An
         return {
             "tool": "get_creation_artifact",
             "status": "ok",
-            "detail": "Artifact loaded",
+            "detail": "已读取立项阶段资料",
             "data": project_creation_artifact(session, stage),
         }
     except ValueError as exc:
@@ -703,7 +703,7 @@ async def list_creation_artifacts_tool(db: Session, project_id: str, args: dict[
     return {
         "tool": "list_creation_artifacts",
         "status": "ok",
-        "detail": "Creation artifacts loaded",
+        "detail": "已读取立项资料列表",
         "data": compact_creation_snapshot(session),
     }
 
@@ -716,7 +716,7 @@ async def get_creation_dependencies(db: Session, project_id: str, args: dict[str
         return {
             "tool": "get_creation_dependencies",
             "status": "ok",
-            "detail": "Artifact dependencies loaded",
+            "detail": "已读取阶段依赖关系",
             "data": creation_artifact_dependencies(session, _text(args.get("artifact"))),
         }
     except ValueError as exc:
@@ -729,7 +729,7 @@ async def get_creation_dependency_graph_tool(db: Session, project_id: str, args:
         return {"tool": "get_creation_dependency_graph", "status": "skipped", "detail": "Session not found", "data": None}
     data = creation_dependency_graph(session)
     commit_session(db)
-    return {"tool": "get_creation_dependency_graph", "status": "ok", "detail": "Dependency graph loaded", "data": data}
+    return {"tool": "get_creation_dependency_graph", "status": "ok", "detail": "已读取阶段依赖图", "data": data}
 
 
 async def validate_creation_consistency_tool(db: Session, project_id: str, args: dict[str, Any]) -> dict:
@@ -741,7 +741,7 @@ async def validate_creation_consistency_tool(db: Session, project_id: str, args:
     return {
         "tool": "validate_creation_consistency",
         "status": "ok" if data["valid"] else "warning",
-        "detail": "Creation data is consistent" if data["valid"] else "Creation data needs attention",
+        "detail": "立项资料一致性检查通过" if data["valid"] else "立项资料存在待处理的一致性提醒",
         "data": data,
     }
 
@@ -750,7 +750,7 @@ def _revision_error(tool: str, session: NovelCreationSession) -> dict[str, Any]:
     return {
         "tool": tool,
         "status": "error",
-        "detail": "Novel creation session revision conflict",
+        "detail": "立项版本已变化，请读取最新 revision 后重试",
         "data": {"reason": "revision_conflict", "current_revision": int(session.revision or 0)},
     }
 
@@ -785,7 +785,7 @@ async def patch_creation_artifact_tool(db: Session, project_id: str, args: dict[
         # get_creation_artifact. Echoing it in the status envelope can exceed
         # model capacity after the database has already committed the write.
         return {
-            "tool": "patch_creation_artifact", "status": "ok", "detail": "Artifact patched",
+            "tool": "patch_creation_artifact", "status": "ok", "detail": "立项阶段资料已更新",
             "data": {
                 "session_id": str(session.id),
                 "artifact": artifact_key,
@@ -814,7 +814,7 @@ async def _set_creation_locks(db: Session, args: dict[str, Any], *, locked: bool
             locked=locked,
         )
         commit_session(db)
-        return {"tool": tool, "status": "ok", "detail": "Artifact locks updated", "data": artifact}
+        return {"tool": tool, "status": "ok", "detail": "字段锁定状态已更新", "data": artifact}
     except Exception as exc:
         db.rollback()
         return {"tool": tool, "status": "error", "detail": str(exc), "data": None}
@@ -837,7 +837,7 @@ async def undo_creation_artifact_tool(db: Session, project_id: str, args: dict[s
     try:
         result = undo_creation_artifact(session, _text(args.get("artifact")))
         commit_session(db)
-        return {"tool": "undo_creation_artifact", "status": "ok", "detail": "Latest artifact change undone", "data": result}
+        return {"tool": "undo_creation_artifact", "status": "ok", "detail": "已撤销最近一次立项修改", "data": result}
     except Exception as exc:
         db.rollback()
         return {"tool": "undo_creation_artifact", "status": "error", "detail": str(exc), "data": None}
@@ -859,7 +859,7 @@ async def list_creation_entities_tool(db: Session, project_id: str, args: dict[s
     return {
         "tool": "list_creation_entities",
         "status": "ok",
-        "detail": "Creation entities loaded",
+        "detail": "已读取立项条目列表",
         "data": {"revision": int(session.revision or 0), **result},
     }
 
@@ -868,7 +868,7 @@ async def get_creation_entity_tool(db: Session, project_id: str, args: dict[str,
     entity = get_creation_entity_record(db, _text(args.get("entity_id")))
     if not entity:
         return {"tool": "get_creation_entity", "status": "skipped", "detail": "Entity not found", "data": None}
-    return {"tool": "get_creation_entity", "status": "ok", "detail": "Creation entity loaded", "data": serialize_creation_entity(entity)}
+    return {"tool": "get_creation_entity", "status": "ok", "detail": "已读取立项条目详情", "data": serialize_creation_entity(entity)}
 
 
 async def patch_creation_entity_tool(db: Session, project_id: str, args: dict[str, Any]) -> dict:
@@ -887,7 +887,7 @@ async def patch_creation_entity_tool(db: Session, project_id: str, args: dict[st
             source="assistant",
         )
         commit_session(db)
-        return {"tool": "patch_creation_entity", "status": "ok", "detail": "Creation entity patched", "data": result}
+        return {"tool": "patch_creation_entity", "status": "ok", "detail": "立项条目已更新", "data": result}
     except CreationReferenceError as exc:
         db.rollback()
         return exc.tool_result("patch_creation_entity")
@@ -911,7 +911,7 @@ async def delete_creation_entity_tool(db: Session, project_id: str, args: dict[s
             source="assistant",
         )
         commit_session(db)
-        return {"tool": "delete_creation_entity", "status": "ok", "detail": "Creation entity deleted", "data": result}
+        return {"tool": "delete_creation_entity", "status": "ok", "detail": "立项条目已删除", "data": result}
     except Exception as exc:
         db.rollback()
         return {"tool": "delete_creation_entity", "status": "error", "detail": str(exc), "data": None}
@@ -931,7 +931,7 @@ async def list_creation_artifact_versions_tool(db: Session, project_id: str, arg
     return {
         "tool": "list_creation_artifact_versions",
         "status": "ok",
-        "detail": "Artifact history loaded",
+        "detail": "已读取立项历史版本",
         "data": {"revision": int(session.revision or 0), "versions": [serialize_artifact_version(item) for item in versions]},
     }
 
@@ -944,7 +944,7 @@ async def get_creation_artifact_diff_tool(db: Session, project_id: str, args: di
         return {
             "tool": "get_creation_artifact_diff",
             "status": "ok",
-            "detail": "Artifact diff loaded",
+            "detail": "已读取立项版本差异",
             "data": artifact_version_diff(db, version, against_version_id=_text(args.get("against_version_id")) or None),
         }
     except Exception as exc:
@@ -963,7 +963,7 @@ async def restore_creation_artifact_version_tool(db: Session, project_id: str, a
             session, version, expected_revision=int(args["expected_revision"]),
         )
         commit_session(db)
-        return {"tool": "restore_creation_artifact_version", "status": "ok", "detail": "Artifact version restored", "data": result}
+        return {"tool": "restore_creation_artifact_version", "status": "ok", "detail": "已恢复立项历史版本", "data": result}
     except Exception as exc:
         db.rollback()
         return {"tool": "restore_creation_artifact_version", "status": "error", "detail": str(exc), "data": None}

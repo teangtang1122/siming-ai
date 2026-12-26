@@ -215,7 +215,7 @@ private val MOBILE_COLLECTION_SPECS = listOf(
     spec(
         "chapter_drafts",
         FULL_PROFILE,
-        "id project_id title outline_node_id saved_chapter_id status content created_at updated_at",
+        "id project_id title outline_node_id draft_kind target_chapter_id base_chapter_version saved_chapter_id status content created_at updated_at",
         "chapter_draft",
     ),
     spec(
@@ -441,7 +441,8 @@ private val REFERENCE_TARGETS: Map<String, Map<String, String>> = mapOf(
         "chapter_id" to "chapters", "worldbuilding_entry_id" to "worldbuilding_entries",
     ),
     "chapter_drafts" to mapOf(
-        "project_id" to "project", "outline_node_id" to "outline_nodes", "saved_chapter_id" to "chapters",
+        "project_id" to "project", "outline_node_id" to "outline_nodes",
+        "target_chapter_id" to "chapters", "saved_chapter_id" to "chapters",
     ),
     "character_versions" to mapOf("character_id" to "characters", "source_chapter_id" to "chapters"),
     "character_timelines" to mapOf("character_id" to "characters", "chapter_id" to "chapters"),
@@ -1016,13 +1017,22 @@ internal object MobileProjectPackageWriter {
         val now = java.time.Instant.now().toString()
         val staging = kotlin.io.path.createTempDirectory("mobile-project-package-").toFile()
         try {
+            val activeSpecs = MOBILE_COLLECTION_SPECS.filter { profile in it.profiles }
+            val rawRowsByKey = linkedMapOf<String, List<JsonObject>>()
+            val identifiers = linkedMapOf<String, MutableSet<String>>()
+            activeSpecs.forEach { spec ->
+                val rows = localRows(spec, projectId, snapshot, pendingDraft, profile, now)
+                rawRowsByKey[spec.key] = rows
+                identifiers[spec.key] = rows.mapNotNull { it.string("id").takeIf(String::isNotBlank) }.toMutableSet()
+            }
             val manifestEntries = mutableListOf<JsonObject>()
-            MOBILE_COLLECTION_SPECS.filter { profile in it.profiles }.forEach { spec ->
+            activeSpecs.forEach { spec ->
                 val dataFile = File(staging, spec.path).apply { parentFile?.mkdirs() }
                 var records = 0
                 dataFile.bufferedWriter(Charsets.UTF_8).use { output ->
-                    localRows(spec, projectId, snapshot, pendingDraft, profile, now).forEach { row ->
-                        output.append(writerJson.encodeToString(JsonObject.serializer(), row)).append('\n')
+                    rawRowsByKey[spec.key].orEmpty().forEach { row ->
+                        val sanitized = sanitizeReferences(spec, row, identifiers) ?: return@forEach
+                        output.append(writerJson.encodeToString(JsonObject.serializer(), sanitized)).append('\n')
                         records += 1
                     }
                 }
@@ -1326,6 +1336,9 @@ internal object MobileProjectPackageWriter {
                             "project_id" to JsonPrimitive(projectId),
                             "title" to JsonPrimitive(draft.title),
                             "outline_node_id" to (draft.outlineNodeId?.let(::JsonPrimitive) ?: JsonNull),
+                            "draft_kind" to JsonPrimitive(draft.draftKind),
+                            "target_chapter_id" to (draft.targetChapterId?.let(::JsonPrimitive) ?: JsonNull),
+                            "base_chapter_version" to (draft.baseChapterVersion?.let(::JsonPrimitive) ?: JsonNull),
                             "saved_chapter_id" to JsonNull,
                             "status" to JsonPrimitive("pending"),
                             "content" to JsonPrimitive(draft.content),

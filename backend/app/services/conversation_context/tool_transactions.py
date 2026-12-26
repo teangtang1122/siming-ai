@@ -26,8 +26,8 @@ class NativeToolCall:
     def __post_init__(self) -> None:
         if not self.call_id or not self.name:
             raise ValueError("native tool call id and name are required")
-        if not self.arguments_json:
-            raise ValueError("native tool call arguments_json is required")
+        if not isinstance(self.arguments_json, str):
+            raise ValueError("native tool call arguments_json must be a string")
 
     def to_provider_dict(self) -> dict[str, Any]:
         return {

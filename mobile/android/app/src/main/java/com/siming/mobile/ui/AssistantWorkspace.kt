@@ -1,5 +1,11 @@
 package com.siming.mobile.ui
 
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -94,7 +100,8 @@ internal fun AssistantWorkspace(
     val directApi = (ui.directApiProfiles.firstOrNull {
         it.id == ui.directApiTaskProfiles[com.siming.mobile.data.network.DirectApiConfig.TASK_ASSISTANT]
     } ?: ui.directApi)?.let { it.copy(model = it.taskModels[com.siming.mobile.data.network.DirectApiConfig.TASK_ASSISTANT] ?: it.model) }
-    var modelRoute by rememberSaveable { mutableStateOf("mobile") }
+    val defaultRoute = if (directApi == null && connection != null) "pc" else "mobile"
+    var modelRoute by rememberSaveable(projectId, defaultRoute) { mutableStateOf(defaultRoute) }
     val listState = rememberLazyListState()
 
     val canUseAi = if (modelRoute == "mobile") directApi != null else connection != null
@@ -103,10 +110,13 @@ internal fun AssistantWorkspace(
         viewModel.refreshAssistantConversations(projectId, modelRoute = if (modelRoute == "mobile") AssistantModelRoute.MobileKey else AssistantModelRoute.Pc)
     }
 
-    LaunchedEffect(ui.pendingAssistantRequest, canUseAi, ui.assistantRunning) {
+    val belongsToProject = ui.assistantProjectId == null || ui.assistantProjectId == projectId
+
+    LaunchedEffect(ui.pendingAssistantRequest, ui.pendingAssistantRequestProjectId, canUseAi, ui.assistantRunning) {
         val queued = ui.pendingAssistantRequest
-        if (!queued.isNullOrBlank() && canUseAi && !ui.assistantRunning) {
-            val outgoing = viewModel.takePendingAssistantRequest() ?: return@LaunchedEffect
+        val matchesProject = ui.pendingAssistantRequestProjectId == null || ui.pendingAssistantRequestProjectId == projectId
+        if (!queued.isNullOrBlank() && matchesProject && canUseAi && !ui.assistantRunning) {
+            val outgoing = viewModel.takePendingAssistantRequest(projectId) ?: return@LaunchedEffect
             viewModel.runAssistant(
                 projectId,
                 outgoing,
@@ -181,8 +191,14 @@ internal fun AssistantWorkspace(
                 }
             }
 
+            if (!belongsToProject && ui.assistantRunning) {
+                item {
+                    AssistantActivityBubble(activity = "另一部作品的助手任务正在后台执行，完成后可在此继续对话…")
+                }
+            }
+
             if (
-                ui.assistantLiveTurnId != null && ui.assistantCurrentPrompt.isNotBlank()
+                belongsToProject && ui.assistantLiveTurnId != null && ui.assistantCurrentPrompt.isNotBlank()
             ) {
                 item(key = "live-user-${ui.assistantLiveTurnId}") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -192,7 +208,7 @@ internal fun AssistantWorkspace(
                 }
             }
 
-            ui.assistantContextState?.let { contextState ->
+            if (belongsToProject) ui.assistantContextState?.let { contextState ->
                 val retryPrompt = ui.assistantCurrentPrompt.ifBlank {
                     ui.assistantMessages.lastOrNull { it.role == "user" }?.content.orEmpty()
                 }
@@ -223,7 +239,7 @@ internal fun AssistantWorkspace(
                 }
             }
 
-            if (ui.assistantRunning) {
+            if (belongsToProject && ui.assistantRunning) {
                 item {
                     AssistantActivityBubble(
                         activity = ui.assistantActivity.ifBlank { "正在读取作品上下文并执行任务…" },
@@ -231,7 +247,7 @@ internal fun AssistantWorkspace(
                 }
             }
 
-            if (ui.assistantLiveTurnId != null && ui.assistantReasoning.isNotBlank()) {
+            if (belongsToProject && ui.assistantLiveTurnId != null && ui.assistantReasoning.isNotBlank()) {
                 item {
                     AssistantReasoningDisclosure(
                         text = ui.assistantReasoning,
@@ -241,7 +257,7 @@ internal fun AssistantWorkspace(
                 }
             }
 
-            if (ui.assistantLiveTurnId != null) {
+            if (belongsToProject && ui.assistantLiveTurnId != null) {
                 item(key = "live-assistant-${ui.assistantLiveTurnId}") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (ui.assistantOutput.isNotBlank()) AssistantBubble(ui.assistantOutput)
@@ -561,6 +577,45 @@ private fun contextTokenLabel(value: Int?): String = value?.let { "%,d tokens".f
 
 internal fun requiresDirectContextCapacityConfiguration(state: MobileAssistantContextState): Boolean =
     state.errorCode == MobileConversationContextErrorCode.CAPACITY_UNKNOWN
+private fun renderSimpleMarkdown(raw: String): AnnotatedString = buildAnnotatedString {
+    val lines = raw.replace("\r\n", "\n").split("\n")
+    val inlineRegex = Regex("(`[^`]+`|\\*\\*[^*]+\\*\\*)")
+    lines.forEachIndexed { idx, line ->
+        if (idx > 0) append("\n")
+        val trimmed = line.trimStart()
+        val heading = Regex("^#{1,4}\\s+(.+)$").matchEntire(trimmed)
+        if (heading != null) {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                append(heading.groupValues[1])
+            }
+            return@forEachIndexed
+        }
+        val contentLine = when {
+            trimmed.startsWith("- ") || trimmed.startsWith("* ") -> "• " + trimmed.drop(2)
+            trimmed.startsWith("> ") -> "┃ " + trimmed.drop(2)
+            else -> line
+        }
+        var cursor = 0
+        for (match in inlineRegex.findAll(contentLine)) {
+            if (match.range.first > cursor) append(contentLine.substring(cursor, match.range.first))
+            val token = match.value
+            if (token.startsWith("`") && token.endsWith("`")) {
+                withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                    append(token.substring(1, token.length - 1))
+                }
+            } else if (token.startsWith("**") && token.endsWith("**")) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                    append(token.substring(2, token.length - 2))
+                }
+            } else {
+                append(token)
+            }
+            cursor = match.range.last + 1
+        }
+        if (cursor < contentLine.length) append(contentLine.substring(cursor))
+    }
+}
+
 @Composable
 private fun UserBubble(text: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -569,7 +624,9 @@ private fun UserBubble(text: String) {
             shape = RoundedCornerShape(topStart = 18.dp, topEnd = 5.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
             modifier = Modifier.fillMaxWidth(0.86f),
         ) {
-            Text(text, modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), style = MaterialTheme.typography.bodyMedium)
+            SelectionContainer {
+                Text(text, modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }
@@ -584,7 +641,9 @@ private fun AssistantBubble(text: String) {
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("司命", style = MaterialTheme.typography.labelMedium, color = SimingCinnabar, fontWeight = FontWeight.SemiBold)
-                Text(text, style = MaterialTheme.typography.bodyMedium)
+                SelectionContainer {
+                    Text(renderSimpleMarkdown(text), style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }
@@ -610,19 +669,10 @@ private fun AssistantReasoningDisclosure(
     runKey: String,
 ) {
     var expanded by rememberSaveable(runKey) { mutableStateOf(streaming) }
-    var visibleText by rememberSaveable(runKey) { mutableStateOf(if (streaming) "" else text) }
-
-    LaunchedEffect(text, streaming, runKey) {
-        if (!text.startsWith(visibleText)) {
-            visibleText = if (streaming) "" else text
-        }
-        while (visibleText.length < text.length) {
-            val codePoint = text.codePointAt(visibleText.length)
-            val nextIndex = visibleText.length + Character.charCount(codePoint)
-            visibleText = text.substring(0, nextIndex)
-            delay(12)
-        }
+    LaunchedEffect(streaming) {
+        if (!streaming) expanded = false
     }
+    val visibleText = text
 
     Card(
         onClick = { expanded = !expanded },

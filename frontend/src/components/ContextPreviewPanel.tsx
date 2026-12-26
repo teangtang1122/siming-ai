@@ -87,10 +87,10 @@ export function ContextPreviewPanel({
     <div
       style={{
         marginTop: 8,
-        border: '1px solid #f0f0f0',
+        border: '1px solid var(--ant-color-border-secondary)',
         borderRadius: 6,
         padding: '8px 12px',
-        background: '#fafafa',
+        background: 'var(--ant-color-fill-quaternary)',
         fontSize: 12,
       }}
     >

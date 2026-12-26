@@ -2086,22 +2086,17 @@ class ContextOrchestrator:
         return job
 
     def retry_rebuild_job(self, job: ContextRebuildJob) -> ContextRebuildJob:
-        failed = (
-            self.db.query(ContextRebuildProject)
-            .filter(ContextRebuildProject.job_id == job.id, ContextRebuildProject.status == "failed")
-            .all()
-        )
-        for row in failed:
-            row.status = "queued"
-            row.error = None
-            row.started_at = None
-            row.completed_at = None
-        if failed:
-            job.status = "queued"
-            job.error = None
-            job.failed_projects = max(0, int(job.failed_projects or 0) - len(failed))
-            job.completed_at = None
-            self._sync_rebuild_operation(job, message="失败作品已重新排队")
+        retryable = self.db.query(ContextRebuildProject).filter(
+            ContextRebuildProject.job_id == job.id,
+            ContextRebuildProject.status.in_(["failed", "running"]),
+        ).all()
+        failed_requeued = sum(1 for row in retryable if row.status == "failed")
+        for row in retryable:
+            row.status, row.error, row.started_at, row.completed_at = "queued", None, None, None
+        if retryable or job.status in {"failed", "running"}:
+            job.status, job.error, job.completed_at = "queued", None, None
+            job.failed_projects = max(0, int(job.failed_projects or 0) - failed_requeued)
+            self._sync_rebuild_operation(job, message="失败或中断作品已重新排队")
         self.db.flush()
         return job
 

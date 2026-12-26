@@ -968,15 +968,30 @@ internal class MobileCreationAgent(
             "locations" -> {
                 val entries = data.arrayValue("entries").mapNotNull { it as? JsonObject }
                 require(entries.isNotEmpty()) { "地点与势力数组为空" }
-                val titles = entries.map { it.string("title").lowercase() }.filter(String::isNotBlank).toSet()
-                val invalid = data.arrayValue("relations").mapNotNull { it as? JsonObject }.filter {
-                    it.string("source_title").isBlank() ||
-                        it.string("target_title").isBlank() ||
-                        it.string("relation_type").isBlank() ||
-                        it.string("source_title").lowercase() !in titles ||
-                        it.string("target_title").lowercase() !in titles
+                val entryTitles = entries.map { it.string("title") }.filter(String::isNotBlank)
+                val titleSet = entryTitles.map(String::lowercase).toSet()
+                val issues = data.arrayValue("relations").mapNotNull { raw ->
+                    val item = raw as? JsonObject ?: return@mapNotNull "存在非对象关系项"
+                    val source = item.string("source_title")
+                    val target = item.string("target_title")
+                    val relType = item.string("relation_type")
+                    val reasons = buildList {
+                        if (source.isBlank()) add("缺少 source_title")
+                        else if (source.lowercase() !in titleSet) add("起点“$source”不在 entries[].title 中")
+                        if (target.isBlank()) add("缺少 target_title")
+                        else if (target.lowercase() !in titleSet) add("终点“$target”不在 entries[].title 中")
+                        if (relType.isBlank()) add("缺少 relation_type")
+                    }
+                    if (reasons.isEmpty()) null
+                    else "${source.ifBlank { "未知起点" }} → ${target.ifBlank { "未知终点" }}（${reasons.joinToString("，")}）"
                 }
-                require(invalid.isEmpty()) { "地点关系缺少端点、类型或引用了不存在的实体" }
+                require(issues.isEmpty()) {
+                    val available = entryTitles.take(20).joinToString("、")
+                    val suffix = if (available.isNotBlank()) {
+                        "；请将端点逐字改为 entries 中已有的完整 title（可选：$available），或将缺失实体补充到 entries 中"
+                    } else ""
+                    "以下地点关系校验未通过：${issues.take(5).joinToString("；")}$suffix"
+                }
             }
             "macro_outline" -> {
                 contract.entities.validateStageTextFields(stage, data)

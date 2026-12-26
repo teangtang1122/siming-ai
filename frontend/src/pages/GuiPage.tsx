@@ -181,6 +181,7 @@ function GuiPage() {
         />
 
         <div className="gui-page-footer">
+          <span id="global-operation-nav-slot" className="global-operation-nav-slot" />
           {navigationCollapsed ? (
             <>
               <Tooltip title="进入作品库" placement="right">

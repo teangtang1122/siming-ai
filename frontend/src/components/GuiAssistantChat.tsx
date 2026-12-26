@@ -57,6 +57,7 @@ import { extractExplicitLocalPaths } from '../utils/localCliPathGrant'
 import { apiDateTimeMs, formatApiDateTime } from '../utils/dateTime'
 import { AssistantMessageTime } from './assistant/MessageTime'
 import { ContextInspectorButton } from '../shared/ui/ContextInspectorButton'
+import { SimpleMarkdown } from '../shared/ui/SimpleMarkdown'
 import { ReasoningDisclosure } from './assistant/ReasoningDisclosure'
 import {
   runCreationAgentTurn,
@@ -915,9 +916,16 @@ function GuiAssistantChat() {
     : '工具模式：Creation Agent 原生工具调用'
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const activeStreamModeRef = useRef<'creation' | 'project' | null>(null)
+  const streamExecutionIdRef = useRef(0)
   const activeProjectOperationRef = useRef<string | null>(null)
   const projectStopRequestedRef = useRef(false)
   const creationRunMessageRef = useRef<{ conversationId: string; assistantMessageId: string } | null>(null)
+
+  useEffect(() => () => {
+    streamExecutionIdRef.current += 1
+    abortRef.current?.abort()
+  }, [])
 
   // Elapsed timer for "running" status messages
   useEffect(() => {
@@ -1005,24 +1013,30 @@ function GuiAssistantChat() {
         // A later model_output event or snapshot will replace this preview.
       }
     }
+    const pollRun = async () => {
+      try {
+        const response = await apiClient.get<ApiResponse<NovelCreationRunSummary>>(
+          `/novel-creation/runs/${runId}`,
+        )
+        applyRun(response.data.data)
+      } catch {
+        // Keep the last durable state visible while the connection recovers.
+      }
+    }
     if (typeof EventSource !== 'undefined') {
       source = new EventSource(`/api/v1/novel-creation/runs/${runId}/stream`)
       source.addEventListener('snapshot', updateRun as EventListener)
       source.addEventListener('model_output', updateModelOutput as EventListener)
       source.addEventListener('done', updateRun as EventListener)
-    } else {
-      const poll = async () => {
-        try {
-          const response = await apiClient.get<ApiResponse<NovelCreationRunSummary>>(
-            `/novel-creation/runs/${runId}`,
-          )
-          applyRun(response.data.data)
-        } catch {
-          // Keep the last durable state visible while the connection recovers.
+      source.onerror = () => {
+        void pollRun()
+        if (source?.readyState === EventSource.CLOSED && !pollTimer) {
+          pollTimer = setInterval(() => void pollRun(), 1500)
         }
       }
-      void poll()
-      pollTimer = setInterval(() => void poll(), 1500)
+    } else {
+      void pollRun()
+      pollTimer = setInterval(() => void pollRun(), 1500)
     }
     return () => {
       source?.close()
@@ -1245,6 +1259,16 @@ function GuiAssistantChat() {
       && conversationTargetRef.current !== convId
       && !await closeArtifactEditor()
     ) return
+    if (abortRef.current) {
+      streamExecutionIdRef.current += 1
+      abortRef.current.abort()
+      abortRef.current = null
+      activeStreamModeRef.current = null
+      activeProjectOperationRef.current = null
+      projectStopRequestedRef.current = false
+      setStreaming(false)
+      setRunningStartTime(null)
+    }
     const request = conversationMessageRequestGate.current.begin(convId)
     conversationTargetRef.current = convId
     const ownsConversation = () => (
@@ -1360,7 +1384,12 @@ function GuiAssistantChat() {
 
   const startNewConversation = async (): Promise<boolean> => {
     if (artifactEditorTargetRef.current && !await closeArtifactEditor()) return false
+    streamExecutionIdRef.current += 1
     abortRef.current?.abort()
+    abortRef.current = null
+    activeStreamModeRef.current = null
+    activeProjectOperationRef.current = null
+    projectStopRequestedRef.current = false
     conversationListRequestGate.current.invalidate()
     conversationMessageRequestGate.current.invalidate()
     conversationTargetRef.current = null
@@ -1505,6 +1534,17 @@ function GuiAssistantChat() {
       const name = event.tool || 'tool'
       const detail = event.detail || event.message || ''
       appendAssistantText(`\n[${name}] ${detail}\n`)
+      return
+    }
+    if (event.type === 'tool_result_batch_rejected') {
+      const name = event.tool || 'tool_batch'
+      const detail = event.result?.detail || event.detail || event.message || '工具参数校验未通过，正在自动修正'
+      appendAssistantText(`\n[${name}] ${detail}\n`, true)
+      return
+    }
+    if (event.type === 'conversation_context' || event.type === 'conversation_checkpoint') {
+      const detail = event.detail || event.message
+      if (detail) appendAssistantText(`\n${detail}\n`, true)
       return
     }
     if (event.type === 'complete') {
@@ -1721,10 +1761,14 @@ function GuiAssistantChat() {
         message.warning('本轮消息暂未保存到系统历史，仍会继续处理请求')
       }
       {
+        const executionId = ++streamExecutionIdRef.current
+        const isCurrentStream = () => streamExecutionIdRef.current === executionId
         activeTurnAbortController = new AbortController()
         abortRef.current = activeTurnAbortController
+        activeStreamModeRef.current = 'creation'
         let streamedReply = ''
         const appendProgressEvent = (event: CreationAgentTurnEvent) => {
+          if (!isCurrentStream()) return
           if (event.type === 'turn_started') {
             creationAgentTurnAcceptedByBackend = true
             const conversationId = String(event.data?.conversation_id || '')
@@ -1805,10 +1849,13 @@ function GuiAssistantChat() {
             conversationId: response.conversation_id,
             assistantMessageId: response.assistant_message_id,
           }
-          setSystemConversationId(response.conversation_id)
-          systemConversationIdRef.current = response.conversation_id
-          setActiveConvId(response.conversation_id)
+          if (streamExecutionIdRef.current === executionId) {
+            setSystemConversationId(response.conversation_id)
+            systemConversationIdRef.current = response.conversation_id
+            setActiveConvId(response.conversation_id)
+          }
         }
+        if (streamExecutionIdRef.current !== executionId) return
         const run = response.run as NovelCreationRunSummary | null | undefined
         const finalizedToolResult = response.tool_results?.find((result) => (
           result.tool === 'finalize_creation_session' && result.status === 'ok'
@@ -1855,8 +1902,10 @@ function GuiAssistantChat() {
         message.error(err.message || '处理失败')
       }
     } finally {
-      if (activeTurnAbortController && abortRef.current === activeTurnAbortController) {
+      const stillOwnsStream = Boolean(activeTurnAbortController && abortRef.current === activeTurnAbortController)
+      if (stillOwnsStream) {
         abortRef.current = null
+        activeStreamModeRef.current = null
       }
       if (creationAgentTurnPersistedByBackend || creationAgentTurnAcceptedByBackend) {
         const binding = creationAgentPersistedBinding || durableTurn
@@ -1889,7 +1938,9 @@ function GuiAssistantChat() {
           userBrief: persistedBrief,
         })
       }
-      setStreaming(false)
+      if (stillOwnsStream || !activeTurnAbortController) {
+        setStreaming(false)
+      }
     }
   }
 
@@ -2485,7 +2536,11 @@ function GuiAssistantChat() {
       }
       upsertConversation(turnRes.data.data.conversation)
 
-      abortRef.current = new AbortController()
+      const projectExecutionId = ++streamExecutionIdRef.current
+      const isCurrentProjectStream = () => streamExecutionIdRef.current === projectExecutionId
+      const projectAbortController = new AbortController()
+      abortRef.current = projectAbortController
+      activeStreamModeRef.current = 'project'
       const res = await fetch(`/api/v1/projects/${activeProjectId}/ai/workspace-assistant/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2501,7 +2556,7 @@ function GuiAssistantChat() {
           local_cli_read_permission_grant: grantedReadPaths.length > 0 ? 'read_once' : 'none',
           local_cli_read_paths: grantedReadPaths,
         }),
-        signal: abortRef.current.signal,
+        signal: projectAbortController.signal,
       })
 
       if (!res.ok) {
@@ -2522,6 +2577,35 @@ function GuiAssistantChat() {
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
+      let projectStreamCompleted = false
+
+      const processProjectFrame = (frame: string) => {
+        const data = frame
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.replace(/^data:\s?/, ''))
+          .join('\n')
+        if (!data || data === '[DONE]') return
+        let parsed: any
+        try {
+          parsed = JSON.parse(data)
+        } catch {
+          return
+        }
+        if (!isCurrentProjectStream()) return
+        const event = normalizeProjectSseEvent(parsed)
+        if (event.type === 'run' && event.run?.operation_id) {
+          activeProjectOperationRef.current = event.run.operation_id
+          durableProjectRun = event.run
+        }
+        if (event.type === 'complete') {
+          projectStreamCompleted = true
+          durableProjectReply = event.data?.reply?.trim() || EMPTY_ASSISTANT_REPLY
+          durableProjectReasoning = String(event.data?.reasoning_content || '')
+          durableProjectRun = event.data?.run
+        }
+        handleSseEvent(event)
+      }
 
       while (true) {
         const { done, value } = await reader.read()
@@ -2530,46 +2614,16 @@ function GuiAssistantChat() {
         const frames = buffer.split(/\r?\n\r?\n/)
         buffer = frames.pop() || ''
         for (const frame of frames) {
-          const data = frame
-            .split(/\r?\n/)
-            .filter((line) => line.startsWith('data:'))
-            .map((line) => line.replace(/^data:\s?/, ''))
-            .join('\n')
-          if (!data || data === '[DONE]') continue
-          const event = normalizeProjectSseEvent(JSON.parse(data))
-          if (event.type === 'run' && event.run?.operation_id) {
-            activeProjectOperationRef.current = event.run.operation_id
-            durableProjectRun = event.run
-          }
-          if (event.type === 'complete') {
-            durableProjectReply = event.data?.reply?.trim() || EMPTY_ASSISTANT_REPLY
-            durableProjectReasoning = String(event.data?.reasoning_content || '')
-            durableProjectRun = event.data?.run
-          }
-          handleSseEvent(event)
+          processProjectFrame(frame)
         }
       }
 
       buffer += decoder.decode()
       if (buffer.trim()) {
-        const data = buffer
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.replace(/^data:\s?/, ''))
-          .join('\n')
-        if (data && data !== '[DONE]') {
-          const event = normalizeProjectSseEvent(JSON.parse(data))
-          if (event.type === 'run' && event.run?.operation_id) {
-            activeProjectOperationRef.current = event.run.operation_id
-            durableProjectRun = event.run
-          }
-          if (event.type === 'complete') {
-            durableProjectReply = event.data?.reply?.trim() || EMPTY_ASSISTANT_REPLY
-            durableProjectReasoning = String(event.data?.reasoning_content || '')
-            durableProjectRun = event.data?.run
-          }
-          handleSseEvent(event)
-        }
+        processProjectFrame(buffer)
+      }
+      if (!projectStreamCompleted) {
+        throw new Error('项目助手响应流提前断开，未收到完成结果，请刷新或重试')
       }
       if (durableProjectTurn?.assistantMessageId) {
         await apiClient.patch(
@@ -2610,7 +2664,9 @@ function GuiAssistantChat() {
           message.warning('项目助手结果已返回，但统一会话状态保存失败')
         }
       }
-      if (err.name !== 'AbortError') {
+      if (err.name !== 'AbortError' && abortRef.current === null) {
+        // Switched away from this stream; keep newer conversation state intact.
+      } else if (err.name !== 'AbortError') {
         setMessages((prev) => {
           const next = [...prev]
           const last = next[next.length - 1]
@@ -2623,10 +2679,13 @@ function GuiAssistantChat() {
         message.error(err.message || '发送失败')
       }
     } finally {
-      setStreaming(false)
-      abortRef.current = null
-      activeProjectOperationRef.current = null
-      projectStopRequestedRef.current = false
+      if (activeStreamModeRef.current === 'project') {
+        setStreaming(false)
+        abortRef.current = null
+        activeStreamModeRef.current = null
+        activeProjectOperationRef.current = null
+        projectStopRequestedRef.current = false
+      }
     }
   }
 
@@ -2691,6 +2750,29 @@ function GuiAssistantChat() {
   }
 
   const stopGeneration = async () => {
+    const isCreationStream = activeStreamModeRef.current === 'creation' || !activeProjectId
+    if (isCreationStream) {
+      streamExecutionIdRef.current += 1
+      abortRef.current?.abort()
+      abortRef.current = null
+      activeStreamModeRef.current = null
+      setStreaming(false)
+      setRunningStartTime(null)
+      setMessages((prev) => {
+        const next = [...prev]
+        const last = next[next.length - 1]
+        if (last?.role === 'assistant' && last?.status === 'running') {
+          last.status = 'aborted'
+          if (!last.content || last.content === '正在处理...' || last.content === '思考中...' || last.content === '正在分析需求...') {
+            last.content = '已停止当前生成。'
+          } else {
+            last.content += '\n\n（已停止当前生成）'
+          }
+        }
+        return [...next]
+      })
+      return
+    }
     projectStopRequestedRef.current = true
     const operationId = activeProjectOperationRef.current
     if (operationId) {
@@ -2738,6 +2820,7 @@ function GuiAssistantChat() {
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || (e as unknown as { keyCode?: number }).keyCode === 229) return
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       sendMessage()
@@ -3516,7 +3599,6 @@ function GuiAssistantChat() {
             </Text>
           </div>
           <Space className="gui-chat-header-actions">
-            <span id="global-operation-nav-slot" className="global-operation-nav-slot" />
             {systemSessionId && !creationPanelOpen && (
               <Button icon={<DatabaseOutlined />} onClick={() => setCreationPanelOpen(true)}>
                 作品资料
@@ -3640,8 +3722,8 @@ function GuiAssistantChat() {
                 <Button type="primary" icon={<PlusOutlined />} size="large" onClick={() => void startNewConversation()}>
                   开始新对话
                 </Button>
-                <Button size="large" onClick={() => setInputValue('帮我创建一本新的小说，克苏鲁+规则怪谈，至少要能写1000章的创意')}>
-                  创建新小说
+                <Button size="large" onClick={() => setInputValue('帮我梳理当前作品下一章的剧情大纲与伏笔衔接')}>
+                  规划下一章
                 </Button>
               </Space>
             </div>
@@ -3674,7 +3756,11 @@ function GuiAssistantChat() {
                       />
                     )}
                     <div className="gui-chat-msg-text">
-                      {msg.content || (streaming && msg.role === 'assistant' ? '思考中...' : '')}
+                      {msg.role === 'assistant' && msg.content ? (
+                        <SimpleMarkdown content={msg.content} />
+                      ) : (
+                        msg.content || (streaming && msg.role === 'assistant' ? '思考中...' : '')
+                      )}
                     </div>
                     {msg.status === 'running' && elapsedSeconds > 0 && (
                       <span style={{ color: 'var(--ant-color-text-tertiary)', fontSize: 12, marginLeft: 8 }}>

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from app.core.config import get_settings
 from app.core.exceptions import LLMIncompleteResponseError
 
 from app.ai.local_cli_adapter import is_local_cli_provider
@@ -17,6 +17,18 @@ from app.modules.operations.application.trace_decorators import observed
 from .assembly import _turn_cost
 from .budget import TokenCounter
 from .canonical import canonical_sha256, canonical_value
+from .checkpoint_generation_helpers import (
+    _ACTIVE_CHECKPOINT_ATTEMPTS,
+    checkpoint_completion_body as _checkpoint_completion_body,
+    checkpoint_output_tokens as _checkpoint_output,
+    checkpoint_prompt_fits as _checkpoint_prompt_fits,
+    is_stale_in_flight_record as _is_stale_in_flight_record,
+    prior_quote_output_tokens as _prior_quote_output_tokens,
+    require_prior_quote_rollup_capacity as _require_prior_quote_rollup_capacity,
+    should_retry_without_response_format as _should_retry_without_response_format,
+)
+
+logger = logging.getLogger(__name__)
 from .checkpoint_loading import (
     _validate_persisted_sources,
     checkpoint_from_record,
@@ -83,100 +95,10 @@ class CheckpointCallBudget:
         self.remaining -= 1
 
 
-def _checkpoint_output(binding: GenerationModelBinding) -> int:
-    return min(get_settings().checkpoint_output_tokens, max(1, binding.max_output_tokens))
-
-
 def _default_checkpoint_completion() -> CheckpointCompletion:
     from app.modules.model_runtime.application.execution import model_executor
 
     return model_executor.chat_completion
-
-
-def _checkpoint_completion_body() -> dict[str, Any]:
-    return {
-        "moshu_context_manifest_disabled": True,
-        "response_format": {
-            "type": "json_schema",
-            "json_schema": checkpoint_navigation_json_schema(),
-        },
-    }
-
-
-def _checkpoint_prompt_fits(
-    *,
-    messages: Sequence[Mapping[str, Any]],
-    binding: GenerationModelBinding,
-    counter: TokenCounter,
-    safety_margin_tokens: int,
-    output_tokens: int | None = None,
-) -> bool:
-    output = output_tokens or _checkpoint_output(binding)
-    body = _checkpoint_completion_body()
-    rendered_request = {
-        "messages": list(messages),
-        "tools": [],
-        "tool_choice": "none",
-        "temperature": 0,
-        "max_tokens": output,
-        "response_format": body.get("response_format"),
-        "provider_wrapper": {key: value for key, value in body.items() if key != "response_format"},
-    }
-    return counter.count_value(rendered_request) <= max(
-        0, binding.context_window_tokens - output - safety_margin_tokens
-    )
-
-
-def _prior_quote_output_tokens(quotes: Sequence[AuthorQuote], counter: TokenCounter) -> int:
-    required_output = {
-        "schema": "conversation_checkpoint_navigation.v1",
-        "semantic_navigation": {
-            "authority": "non_authoritative_navigation",
-            "current_objectives": [],
-            "resolved_decisions": [],
-            "superseded_directions": [],
-            "unresolved_questions": [],
-            "next_context_needed": [],
-        },
-        "author_quote_positions": [],
-        "prior_author_quote_states": [
-            {
-                "message_id": quote.message_id,
-                "start_char": quote.start_char,
-                "end_char": quote.end_char,
-                "quote_sha256": quote.quote_sha256,
-                "status": "active",
-            }
-            for quote in quotes if not quote.superseded
-        ],
-    }
-    return counter.count_value(required_output)
-
-
-def _require_prior_quote_rollup_capacity(
-    *,
-    active: ActiveCheckpoint | None,
-    binding: GenerationModelBinding,
-    counter: TokenCounter,
-) -> int:
-    active_quotes = tuple(
-        quote
-        for quote in (active.checkpoint.author_quotes if active is not None else ())
-        if not quote.superseded
-    )
-    required_tokens = _prior_quote_output_tokens(active_quotes, counter)
-    output_limit = max(1, binding.max_output_tokens)
-    if required_tokens > output_limit:
-        raise ConversationContextError(
-            ConversationContextErrorCode.REQUIRED_STATE_OVER_CAPACITY,
-            "仍有效的作者原话状态无法完整放入 checkpoint 模型输出预算。",
-            details={
-                "active_author_quote_count": len(active_quotes),
-                "required_output_tokens": required_tokens,
-                "checkpoint_output_limit": output_limit,
-            },
-        )
-    return required_tokens
 
 
 def _checkpoint_segment_that_fits(
@@ -266,11 +188,12 @@ async def _call_checkpoint_model(
     ):
         output = max(minimum_output, output // 2)
     body = _checkpoint_completion_body()
+    response_format_enabled = True
 
     call_budget = call_budget or CheckpointCallBudget()
 
     async def call(request_messages: list[dict[str, str]]) -> dict[str, Any]:
-        nonlocal output
+        nonlocal output, body, response_format_enabled
         if not _checkpoint_prompt_fits(
             messages=request_messages,
             binding=binding,
@@ -307,6 +230,27 @@ async def _call_checkpoint_model(
                     exhausted.details["next_output_tokens"] = next_output
                     raise exhausted from error
                 output = next_output
+            except Exception as error:
+                if response_format_enabled and _should_retry_without_response_format(error):
+                    logger.warning(
+                        "Checkpoint structured response_format rejected by provider (%s/%s); retrying with prompt-guided JSON: %s",
+                        binding.provider,
+                        binding.model_name,
+                        error,
+                    )
+                    response_format_enabled = False
+                    body = _checkpoint_completion_body(include_response_format=False)
+                    result = await completion(
+                        messages=request_messages,
+                        model=binding.normalized_model,
+                        temperature=0,
+                        max_tokens=output,
+                        extra_body=body,
+                        tools=[],
+                        tool_choice="none",
+                    )
+                    break
+                raise
         if result.get("tool_calls"):
             raise ConversationContextError(
                 ConversationContextErrorCode.CHECKPOINT_FAILED,
@@ -335,6 +279,18 @@ async def _call_checkpoint_model(
             invalid_output=raw,
             validation_error=str(first_error),
         )
+        if not _checkpoint_prompt_fits(
+            messages=repair,
+            binding=binding,
+            counter=counter,
+            safety_margin_tokens=safety_margin_tokens,
+            output_tokens=output,
+        ):
+            repair = build_checkpoint_repair_messages(
+                original_messages=messages,
+                invalid_output=raw[:1000] + ("..." if len(raw) > 1000 else ""),
+                validation_error=str(first_error),
+            )
         second = await call(repair)
         return parse_and_validate(str(second.get("content") or ""))
 
@@ -554,6 +510,28 @@ def _create_attempt(
     if status == "ready":
         return _validate_ready_attempt(request, plan, record)
     record_id = str(getattr(record, "id", "") or "")
+    if status in {"pending", "compressing"} and _is_stale_in_flight_record(record):
+        logger.warning(
+            "Recovering stale checkpoint attempt %s (status=%s) for %s/%s",
+            record_id,
+            status,
+            request.conversation.kind.value,
+            request.conversation.id,
+        )
+        request.store.update_context_checkpoint_status(
+            request.conversation.kind.value,
+            request.conversation.id,
+            record_id,
+            "failed",
+            owner_id=request.owner_id,
+            expected_statuses=[status],
+            error_code=ConversationContextErrorCode.CHECKPOINT_FAILED.value,
+            error_detail=safe_public_error_detail(ConversationContextErrorCode.CHECKPOINT_FAILED),
+        )
+        commit_context_phase(request.store)
+        refreshed_plan = _plan_generation(request)
+        if refreshed_plan.idempotency_key != plan.idempotency_key:
+            return _create_attempt(request, refreshed_plan)
     if status != "pending":
         code = (
             ConversationContextErrorCode.CHECKPOINT_REQUIRED
@@ -837,6 +815,7 @@ def _safe_checkpoint_error(exc: Exception) -> ConversationContextError:
     return ConversationContextError(
         ConversationContextErrorCode.CHECKPOINT_FAILED,
         "checkpoint 生成失败；本次任务未执行，请重试。",
+        details={"cause_type": type(exc).__name__},
     )
 
 
@@ -845,6 +824,16 @@ async def _fail_attempt(
     attempt: _Attempt,
     exc: Exception,
 ) -> ConversationContextError:
+    logger.warning(
+        "Checkpoint attempt %s failed for %s/%s (%s/%s): %s",
+        attempt.record_id,
+        request.conversation.kind.value,
+        request.conversation.id,
+        request.binding.provider,
+        request.binding.model_name,
+        exc,
+        exc_info=exc,
+    )
     refresh_context_phase(request.store)
     current = request.store.context_checkpoint(
         request.conversation.kind.value,
@@ -906,6 +895,7 @@ async def _generate_checkpoint_attempt(request: _GenerationRequest, call_budget:
     if isinstance(created, ActiveCheckpoint):
         return created
     attempt = created
+    _ACTIVE_CHECKPOINT_ATTEMPTS.add(attempt.record_id)
     try:
         await _emit_attempt_started(request, attempt)
         proposal = await _call_checkpoint_model(
@@ -940,6 +930,8 @@ async def _generate_checkpoint_attempt(request: _GenerationRequest, call_budget:
             exc.details["source_turn_count"] = len(plan.segment_turns)
             raise exc
         raise error from exc
+    finally:
+        _ACTIVE_CHECKPOINT_ATTEMPTS.discard(attempt.record_id)
 
 
 async def generate_checkpoint_segment(request: _GenerationRequest) -> ActiveCheckpoint:

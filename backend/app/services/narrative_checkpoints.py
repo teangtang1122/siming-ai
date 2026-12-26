@@ -138,6 +138,9 @@ def restore_narrative_checkpoint(
         if not chapter or not snapshot:
             raise ValueError("检查点关联的章节版本不存在")
         restore_chapter_from_snapshot(db, chapter, snapshot)
+    from datetime import date, datetime
+    from sqlalchemy import Date, DateTime
+
     state = checkpoint.state_json or {}
     for model in (
         ChapterGovernanceReview,
@@ -159,13 +162,19 @@ def restore_narrative_checkpoint(
         "chapter_reviews": ChapterGovernanceReview,
     }
     for key, model in mapping.items():
-        valid = {column.name for column in model.__table__.columns}
+        columns = {column.name: column for column in model.__table__.columns}
         for raw in state.get(key) or []:
-            values = {
-                name: value
-                for name, value in raw.items()
-                if name in valid and name not in {"created_at", "updated_at"}
-            }
+            values: dict[str, Any] = {}
+            for name, value in raw.items():
+                if name not in columns or name in {"created_at", "updated_at"}:
+                    continue
+                col_type = columns[name].type
+                if isinstance(value, str) and value:
+                    if isinstance(col_type, DateTime):
+                        value = datetime.fromisoformat(value)
+                    elif isinstance(col_type, Date):
+                        value = date.fromisoformat(value)
+                values[name] = value
             db.add(model(**values))
     db.flush()
     return checkpoint

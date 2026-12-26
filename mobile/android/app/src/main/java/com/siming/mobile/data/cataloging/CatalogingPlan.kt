@@ -95,13 +95,61 @@ internal class CatalogingPlan(
     private fun stage(raw: JsonObject) {
         val key = slot(raw)
         val old = candidates.firstOrNull { slot(it.payload) == key }
-        val merged = JsonObject(old?.payload.orEmpty() + raw).let {
+        val merged = mergePayload(old?.payload, raw).let {
             if (raw.text("type") == "outline_create" && it.text("client_id").isBlank())
                 JsonObject(it + ("client_id" to JsonPrimitive(UUID.randomUUID().toString()))) else it
         }
         validate(merged)
         val staged = CatalogCandidate(old?.id ?: UUID.randomUUID().toString(), merged)
         if (old == null) candidates += staged else candidates[candidates.indexOf(old)] = staged
+    }
+
+    private fun mergePayload(old: JsonObject?, raw: JsonObject): JsonObject {
+        if (old == null) return raw
+        val type = raw.text("type")
+        val merged = old.toMutableMap()
+        raw.forEach { (k, v) ->
+            when {
+                type == "chapter_summary" && k == "coverage_manifest" &&
+                    v is JsonObject && old[k] is JsonObject &&
+                    raw.text("coverage_manifest_mode") != "replace" -> {
+                    val prevManifest = old.obj("coverage_manifest").toMutableMap()
+                    v.forEach { (mk, mv) ->
+                        if (mv is JsonArray && prevManifest[mk] is JsonArray) {
+                            val combined = (prevManifest[mk] as JsonArray) + mv
+                            prevManifest[mk] = JsonArray(combined.distinct())
+                        } else {
+                            prevManifest[mk] = mv
+                        }
+                    }
+                    merged[k] = JsonObject(prevManifest)
+                }
+                type == "chapter_link" && k == "characters" &&
+                    v is JsonArray && old[k] is JsonArray &&
+                    raw.text("chapter_link_mode") != "replace" -> {
+                    val byName = linkedMapOf<String, JsonElement>()
+                    (old[k] as JsonArray).forEach { elem ->
+                        val name = (elem as? JsonObject)?.text("name").orEmpty()
+                        if (name.isNotBlank()) byName[name] = elem
+                    }
+                    v.forEach { elem ->
+                        val name = (elem as? JsonObject)?.text("name").orEmpty()
+                        if (name.isNotBlank()) byName[name] = elem
+                    }
+                    merged[k] = JsonArray(byName.values.toList())
+                }
+                type == "chapter_link" && k == "worldbuilding_titles" &&
+                    v is JsonArray && old[k] is JsonArray &&
+                    raw.text("chapter_link_mode") != "replace" -> {
+                    merged[k] = JsonArray(((old[k] as JsonArray) + v).distinct())
+                }
+                k == "profile" && v is JsonObject && old[k] is JsonObject -> {
+                    merged[k] = JsonObject((old[k] as JsonObject) + v)
+                }
+                else -> merged[k] = v
+            }
+        }
+        return JsonObject(merged)
     }
 
     fun sceneRepairContext(): JsonObject {
@@ -185,10 +233,14 @@ internal class CatalogingPlan(
                     preserve(raw, current, "items_or_assets")
                     listOf("appearance", "age").forEach { field ->
                         val incoming = raw.text(field)
-                        if (incoming.isNotBlank() && incoming != current.text(field)) {
-                            require(current.text(field).isBlank() || raw.text("${field}_before") == current.text(field)) { "$field 修改必须逐字确认 ${field}_before" }
+                        if (incoming.isNotBlank() && !archiveTextMatches(current.text(field), incoming)) {
+                            require(current.text(field).isBlank() || archiveTextMatches(current.text(field), raw.text("${field}_before"))) {
+                                "$field 修改必须逐字确认 ${field}_before"
+                            }
                             val evidence = raw.text("${field}_evidence").trim()
-                            require(evidence.isNotEmpty() && evidence in chapter.text("content")) { "${field}_evidence 必须是本章正文的逐字引用" }
+                            require(evidence.isNotEmpty() && evidenceMatchesChapter(evidence, chapter.text("content"))) {
+                                "${field}_evidence 必须是本章正文的逐字引用"
+                            }
                         }
                     }
                 }
@@ -265,7 +317,9 @@ internal class CatalogingPlan(
         }
         if (type == "section") {
             require(raw.number("scene_number") in 1..summary.numberOfScenes()) { "scene_number 越界" }
-            require(contract.sceneFields.all { it in raw }) { "场景缺少状态字段：${contract.sceneFields.filter { it !in raw }}" }
+            require(contract.sceneFields.any { it in raw }) {
+                "场景至少需要包含一个场景状态字段（${contract.sceneFields.joinToString("、")}）"
+            }
         }
     }
 
@@ -279,7 +333,7 @@ internal class CatalogingPlan(
             missing += "候选 ${row.id}（${row.kind}）：${it.message}"
         } }
         val plan = runCatching { summary }.getOrElse { return listOf(it.message.orEmpty()) }
-        if (plan.text("summary_text").count { !it.isWhitespace() } < 40) missing += "章节摘要少于 40 个非空白字符"
+        if (plan.text("summary_text").isBlank()) missing += "章节摘要不能为空"
         val manifest = plan.obj("coverage_manifest")
         val outlines = candidates.filter { it.kind in OUTLINE_TYPES }
         val allocated = candidates.filter { it.kind.endsWith("_create") }.map { it.payload.text("client_id") }.filter(String::isNotBlank)
@@ -322,10 +376,50 @@ internal class CatalogingPlan(
     private fun preserve(raw: JsonObject, current: JsonObject, field: String) {
         val before = current.text(field)
         val after = raw.text(field)
-        if (after.isNotEmpty() && before.isNotEmpty() && after != before) {
-            require(raw.text("${field}_before") == before) { "$field 修改必须用 ${field}_before 逐字复制当前完整值：$before" }
-            require(before in after) { "$field 新值必须逐字保留旧内容并追加本章变化" }
+        if (after.isNotEmpty() && before.isNotEmpty() && !archiveTextMatches(before, after)) {
+            require(archiveTextMatches(before, raw.text("${field}_before"))) { "$field 修改必须用 ${field}_before 逐字复制当前完整值：$before" }
+            require(archiveTextPreserved(before, after)) { "$field 新值必须逐字保留旧内容并追加本章变化" }
         }
+    }
+
+    private fun normalizeArchiveText(text: String): String = text
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
+        .replace('，', ',')
+        .replace('、', ',')
+        .replace('。', '.')
+        .replace('；', ';')
+        .replace('：', ':')
+        .replace('！', '!')
+        .replace('？', '?')
+        .replace('（', '(')
+        .replace('）', ')')
+        .replace('【', '[')
+        .replace('】', ']')
+        .replace('“', '"')
+        .replace('”', '"')
+        .replace('‘', '\'')
+        .replace('’', '\'')
+        .replace('\u3000', ' ')
+        .replace(Regex("\\s+"), "")
+        .trim()
+
+    private fun archiveTextMatches(expected: String, provided: String): Boolean {
+        if (provided == expected) return true
+        val normExpected = normalizeArchiveText(expected)
+        return normExpected.isNotEmpty() && normExpected == normalizeArchiveText(provided)
+    }
+
+    private fun archiveTextPreserved(current: String, incoming: String): Boolean {
+        if (current in incoming) return true
+        val normCurrent = normalizeArchiveText(current)
+        return normCurrent.isNotEmpty() && normCurrent in normalizeArchiveText(incoming)
+    }
+
+    private fun evidenceMatchesChapter(evidence: String, chapterContent: String): Boolean {
+        if (evidence in chapterContent) return true
+        val normEvidence = normalizeArchiveText(evidence)
+        return normEvidence.isNotEmpty() && normEvidence in normalizeArchiveText(chapterContent)
     }
 
     private fun slot(raw: JsonObject): String = when (val type = raw.text("type")) {

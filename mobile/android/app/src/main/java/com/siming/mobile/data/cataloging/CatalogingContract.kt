@@ -73,7 +73,7 @@ internal class CatalogingContract(root: JsonObject) {
                 val targetField = if (selectedType in setOf("character_create", "worldbuilding_create"))
                     "client_id" else "id"
                 var scopedProperties = JsonObject(properties +
-                    (targets?.let { mapOf(targetField to buildJsonObject {
+                    (targets?.takeIf { it.isNotEmpty() }?.let { mapOf(targetField to buildJsonObject {
                         put("type", "string"); put("enum", jsonStrings(it))
                     }) } ?: emptyMap()) +
                     (if (selectedType.endsWith("_section") && sceneCount != null) mapOf(
@@ -84,7 +84,10 @@ internal class CatalogingContract(root: JsonObject) {
                     scopedProperties = JsonObject(scopedProperties + ("expected_candidate_ids" to buildJsonObject {
                         put("type", "array"); put("uniqueItems", true)
                         put("minItems", sceneCandidateIds.size); put("maxItems", sceneCandidateIds.size)
-                        put("items", buildJsonObject { put("type", "string"); put("enum", jsonStrings(sceneCandidateIds)) })
+                        put("items", buildJsonObject {
+                            put("type", "string")
+                            if (sceneCandidateIds.isNotEmpty()) put("enum", jsonStrings(sceneCandidateIds))
+                        })
                         put("description", "逐项复制当前待提交场景候选 ID；不是正式大纲 ID。")
                     }))
                 }
@@ -94,13 +97,15 @@ internal class CatalogingContract(root: JsonObject) {
                     val characterArray = properties.getValue("characters").jsonObject
                     val characterItem = characterArray.getValue("items").jsonObject
                     val characterItemProperties = characterItem.getValue("properties").jsonObject
+                    val scopedCharacterName = buildJsonObject {
+                        put("type", "string")
+                        if (characterNames.isNotEmpty()) put("enum", jsonStrings(characterNames))
+                    }
                     val scopedCharacters = JsonObject(characterArray + mapOf(
                         "minItems" to JsonPrimitive(characterNames.size),
                         "maxItems" to JsonPrimitive(characterNames.size),
                         "items" to JsonObject(characterItem + ("properties" to JsonObject(
-                            characterItemProperties + ("name" to buildJsonObject {
-                                put("type", "string"); put("enum", jsonStrings(characterNames))
-                            })
+                            characterItemProperties + ("name" to scopedCharacterName)
                         ))),
                     ))
                     val worldArray = properties.getValue("worldbuilding_titles").jsonObject
@@ -108,7 +113,8 @@ internal class CatalogingContract(root: JsonObject) {
                         "minItems" to JsonPrimitive(worldNames.size),
                         "maxItems" to JsonPrimitive(worldNames.size),
                         "items" to buildJsonObject {
-                            put("type", "string"); put("enum", jsonStrings(worldNames))
+                            put("type", "string")
+                            if (worldNames.isNotEmpty()) put("enum", jsonStrings(worldNames))
                         },
                     ))
                     scopedProperties = JsonObject(scopedProperties + mapOf(
@@ -159,6 +165,12 @@ internal class CatalogingContract(root: JsonObject) {
                     "outline_update_chapter" -> chapterOutlineId != null
                     "outline_update_section" -> sectionOutlineIds.isNotEmpty()
                     "scene_outline_replace" -> sceneCandidateIds.isNotEmpty()
+                    "character_create" -> summary == null || characters.any { it.text("decision") == "new" }
+                    "character_update" -> summary == null || characters.any { it.text("decision") == "existing" }
+                    "character_state_update" -> summary == null || characters.isNotEmpty()
+                    "worldbuilding_create" -> summary == null || worldbuilding.any { it.text("decision") == "new" }
+                    "worldbuilding_update" -> summary == null || worldbuilding.any { it.text("decision") == "existing" }
+                    "character_relationship" -> summary == null || relationships.isNotEmpty()
                     else -> true
                 }
             }

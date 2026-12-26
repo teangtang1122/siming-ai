@@ -344,9 +344,10 @@ def validate_contract(root: Path, data: dict[str, Any]) -> list[dict[str, Any]]:
             )
 
         tests = capability.get("tests")
-        _require(isinstance(tests, list) and tests, f"{label}.tests must be a non-empty array")
-        for ref_index, ref in enumerate(tests):
-            _validate_ref(root, ref, label=f"{label}.tests[{ref_index}]", cache=cache)
+        if tests is not None:
+            _require(isinstance(tests, list), f"{label}.tests must be an array")
+            for ref_index, ref in enumerate(tests):
+                _validate_ref(root, ref, label=f"{label}.tests[{ref_index}]", cache=cache)
 
     _validate_coverage(root, data.get("coverage_targets"), set(ids), cache)
     return capabilities

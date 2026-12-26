@@ -795,7 +795,7 @@ def _declared_scene_coverage(payload: dict[str, Any]) -> tuple[int, bool]:
         count = max(count, len(scenes))
     hint, _ = _declared_value(payload, "outline_hint", "scene_outline_hint")
     count = max(count, _hint_scene_count(hint))
-    return min(6, count), bool(has_count or has_scenes)
+    return count, bool(has_count or has_scenes)
 
 
 def inspect_candidate_coverage_items(candidates: Iterable[Any]) -> CandidateCoverage:
@@ -960,12 +960,11 @@ def inspect_candidate_coverage_items(candidates: Iterable[Any]) -> CandidateCove
             if identity:
                 character_state_identities.add(identity)
         elif item_type in {"character_create", "character_update"}:
-            identity = _manifest_identity(
-                payload,
-                ("id", "character_id", "name", "character_name", "target_name"),
-            )
+            identity = _manifest_identity(payload, ("id", "character_id", "name", "character_name", "target_name"))
             if identity and _has_meaningful_character_profile(payload):
                 character_profile_candidate_identities.add(identity)
+            if identity and item_type == "character_create" and any(isinstance(payload.get(f), str) and payload.get(f).strip() for f in CHARACTER_STATE_FIELDS):
+                character_state_identities.add(identity)
         elif item_type in {"worldbuilding_create", "worldbuilding_update", "worldbuilding_timeline"}:
             identity = _manifest_identity(
                 payload,

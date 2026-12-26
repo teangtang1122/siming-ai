@@ -1,6 +1,7 @@
 import { parseModelRequestParameters } from './modelRequestParameters'
 import { formatApiDateTime } from '../../utils/dateTime'
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
+import { useInRouterContext, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Card,
@@ -185,6 +186,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
   const contextGovernanceRequested = typeof window !== 'undefined'
     && new URLSearchParams(window.location.search).get('section') === 'context-governance'
   const queryClient = useQueryClient()
+  const fetchModelsSeqRef = useRef(0)
   const modelConfigsQuery = useSharedModelConfigs()
   const { setGlobalModel: persistGlobalModel } = useGlobalModelActions()
   const { setTaskModel, clearTaskModel } = useTaskModelActions()
@@ -575,6 +577,8 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
         void fetchModels(provider)
       }
     } else {
+      fetchModelsSeqRef.current += 1
+      setModelsLoading(false)
       setEditingProvider(null)
       setModelOptions([])
       setModelDiscovery({ status: 'idle' })
@@ -652,12 +656,16 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
   }
 
   const fetchModels = async (providerOverride?: string) => {
+    const requestSeq = ++fetchModelsSeqRef.current
     const values = form.getFieldsValue()
     const provider = providerOverride
       ? (isCustomProviderSelection(providerOverride) ? String(values.custom_provider || '').trim() : providerOverride)
       : resolveProviderForSubmit(values)
     const apiKey = form.getFieldValue('api_key')
-    if (!provider) return
+    if (!provider) {
+      setModelsLoading(false)
+      return
+    }
     const isCli = isLocalCliProvider(provider)
     const savedConfig = configs.find((item) => item.provider === (editingProvider || provider))
     const savedOptions = persistedModelOptions(savedConfig)
@@ -679,6 +687,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
             cli_args: form.getFieldValue('cli_args') || DEFAULT_CLI_ARGS[provider],
           }
         )
+        if (fetchModelsSeqRef.current !== requestSeq) return
         const options = normalizeProviderModelOptions(provider, res.data.data.models || [])
         setModelOptions(options)
         if (form.getFieldValue('context_profile_source') !== 'configured') {
@@ -691,14 +700,16 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
             : `已从本机 CLI 获取到 ${options.length} 个模型。`,
         })
       } catch (err: any) {
+        if (fetchModelsSeqRef.current !== requestSeq) return
         setModelOptions(fallbackOptions)
         setModelDiscovery({ status: 'manual', message: `CLI 模型发现失败：${err.message || '命令不可用'}。仍可手动填写模型名。` })
       } finally {
-        setModelsLoading(false)
+        if (fetchModelsSeqRef.current === requestSeq) setModelsLoading(false)
       }
       return
     }
     if (isCustom && !baseUrl) {
+      setModelsLoading(false)
       setModelOptions([])
       setModelDiscovery({ status: 'idle', message: '填写 API 端点和 API Key 后，将自动拉取模型列表。' })
       return
@@ -706,6 +717,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
     const savedProvider = providerOverride || editingProvider
     const hasSavedApiKey = Boolean(savedProvider && configs.find((item) => item.provider === savedProvider)?.api_key_configured)
     if (!apiKey && !hasSavedApiKey) {
+      setModelsLoading(false)
       setModelOptions(fallbackOptions)
       if (isCustom) {
         setModelDiscovery({ status: 'idle', message: '填写 API 端点和 API Key 后，将自动拉取模型列表。' })
@@ -728,6 +740,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
           base_url_override: baseUrl,
         }
       )
+      if (fetchModelsSeqRef.current !== requestSeq) return
       const options = normalizeProviderModelOptions(provider, res.data.data.models || [])
       setModelOptions(options)
       if (form.getFieldValue('context_profile_source') !== 'configured') {
@@ -742,13 +755,14 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
         setModelDiscovery({ status: 'success', message: `已自动拉取 ${options.length} 个模型，请选择默认模型。` })
       }
     } catch (err: any) {
+      if (fetchModelsSeqRef.current !== requestSeq) return
       setModelOptions(fallbackOptions)
       setModelDiscovery({
         status: 'manual',
         message: `自动拉取模型失败：${err.message || '服务暂时不可用'}。你仍可手动填写模型名。`,
       })
     } finally {
-      setModelsLoading(false)
+      if (fetchModelsSeqRef.current === requestSeq) setModelsLoading(false)
     }
   }
 
@@ -1107,7 +1121,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
         <Alert showIcon type="info" style={{ marginBottom: 16 }}
           message="快速开始：连接云端 API"
           description="选择提供商并保存配置，再点击“测试并启用”。测试通过后返回快速开始，即可输入故事想法。"
-          action={<Button href="/getting-started">返回快速开始</Button>} />
+          action={<GettingStartedBackButton />} />
       )}
       {launcherSettings?.gateway_headless && (
         <Alert
@@ -1351,7 +1365,11 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
       <Modal
         title={editingProvider ? `编辑 ${providerLabel(editingProvider)} 配置` : '添加模型配置'}
         open={modalOpen}
-        onCancel={() => setModalOpen(false)}
+        onCancel={() => {
+          fetchModelsSeqRef.current += 1
+          setModelsLoading(false)
+          setModalOpen(false)
+        }}
         onOk={() => form.submit()}
         destroyOnHidden
       >
@@ -1473,29 +1491,6 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
                 }
               }}
             />
-          </Form.Item>
-          <Form.Item
-            name="api_protocol"
-            label="API 协议"
-            initialValue="auto"
-            extra="推荐自动识别。若服务商文档写有 wire_api = responses、Responses API 或 Codex API，可直接选择 Responses API。"
-          >
-            <Select
-              options={[
-                { value: 'auto', label: '自动识别（推荐）' },
-                { value: 'chat_completions', label: 'Chat Completions' },
-                { value: 'responses', label: 'Responses API' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item
-            name={['model_request_parameter_drafts', parameterModel || '__new__']}
-            label={`高级请求参数 · ${parameterModel || '先选择模型'}`}
-            initialValue="{}"
-            extra={'按 API 与模型独立保存。{} 使用自动适配；{"temperature":null} 省略温度。推理字段按所选协议和服务商文档填写；输出额度使用专用设置。'}
-            rules={[{ validator: async (_, value) => { parseModelRequestParameters({ [parameterModel || '__new__']: value || '{}' }) } }]}
-          >
-            <Input.TextArea disabled={!parameterModel} autoSize={{ minRows: 3, maxRows: 10 }} placeholder={'{"temperature":null}'} />
           </Form.Item>
           {modalProvider && (
             <Alert
@@ -1689,9 +1684,37 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
             size="small"
             items={[{
               key: 'advanced',
-              label: '高级设置（输出限制与拆书参数）',
+              forceRender: true,
+              label: '高级设置（协议、请求参数、输出限制与拆书参数）',
               children: (
                 <>
+                  {!isLocalCliProvider(modalProvider) && (
+                    <>
+                      <Form.Item
+                        name="api_protocol"
+                        label="API 协议"
+                        initialValue="auto"
+                        extra="推荐自动识别。若服务商文档要求 Responses API 或 Codex API，可直接选择。"
+                      >
+                        <Select
+                          options={[
+                            { value: 'auto', label: '自动识别（推荐）' },
+                            { value: 'chat_completions', label: 'Chat Completions' },
+                            { value: 'responses', label: 'Responses API' },
+                          ]}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name={['model_request_parameter_drafts', parameterModel || '__new__']}
+                        label={`高级请求参数 · ${parameterModel || '先选择模型'}`}
+                        initialValue="{}"
+                        extra={'按 API 与模型独立保存。{} 使用自动适配；{"temperature":null} 省略温度。'}
+                        rules={[{ validator: async (_, value) => { parseModelRequestParameters({ [parameterModel || '__new__']: value || '{}' }) } }]}
+                      >
+                        <Input.TextArea disabled={!parameterModel} autoSize={{ minRows: 3, maxRows: 10 }} placeholder={'{"temperature":null}'} />
+                      </Form.Item>
+                    </>
+                  )}
                   <Form.Item
                     name="max_output_tokens"
                     label="模型最大输出 tokens"
@@ -1737,7 +1760,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
           {connectionTestResult && (
             <div style={{
               marginTop: -8, marginBottom: 16, fontSize: 13,
-              color: connectionTestResult.success ? '#52c41a' : '#ff4d4f',
+              color: connectionTestResult.success ? 'var(--ant-color-success)' : 'var(--ant-color-error)',
             }}>
               {connectionTestResult.success
                 ? <CheckCircleOutlined />
@@ -1752,6 +1775,16 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
       </Modal>
     </div>
   )
+}
+
+function GettingStartedRouterButton() {
+  const navigate = useNavigate()
+  return <Button onClick={() => navigate('/getting-started')}>返回快速开始</Button>
+}
+
+function GettingStartedBackButton() {
+  const inRouter = useInRouterContext()
+  return inRouter ? <GettingStartedRouterButton /> : <Button href="/getting-started">返回快速开始</Button>
 }
 
 export default SettingsPage

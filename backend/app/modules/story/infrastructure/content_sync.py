@@ -198,9 +198,29 @@ def _apply_projection(session: Session, job: ContentSyncJob) -> str:
     target = ContentSyncTarget(job.target)
     if target is ContentSyncTarget.FILE_DELETE:
         _delete_file(payload, job.project_id)
+        if job.entity_id:
+            from ....database.models import RagDocument
+
+            for (source_type,) in (
+                session.query(RagDocument.source_type)
+                .filter(
+                    RagDocument.project_id == job.project_id,
+                    RagDocument.source_id == str(job.entity_id),
+                )
+                .all()
+            ):
+                delete_source_index(session, job.project_id, source_type, str(job.entity_id))
         return "deleted"
     if target is ContentSyncTarget.PROJECT_DELETE:
         _delete_project(payload, job.project_id)
+        from ....database.models import RagDocument
+
+        for source_type, source_id in (
+            session.query(RagDocument.source_type, RagDocument.source_id)
+            .filter(RagDocument.project_id == job.project_id)
+            .all()
+        ):
+            delete_source_index(session, job.project_id, source_type, source_id)
         return "deleted"
 
     project = session.query(Project).filter(Project.id == job.project_id).first()

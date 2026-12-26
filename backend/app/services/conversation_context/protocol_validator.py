@@ -86,6 +86,11 @@ class ToolProtocolValidator:
                 if active_batch is not None and active_results != active_batch:
                     cls._incomplete(active_batch - active_results)
                 batch: set[str] = set()
+                allow_invalid_arguments = cls._is_receipted_argument_rejection(
+                    messages,
+                    index,
+                    raw_calls,
+                )
                 for raw_call in raw_calls:
                     call_id, name = cls._tool_call_identity(raw_call)
                     if not call_id or not name:
@@ -93,15 +98,16 @@ class ToolProtocolValidator:
                     arguments = cls._tool_call_arguments(raw_call)
                     if not isinstance(arguments, str):
                         cls._invalid("assistant tool call 的 arguments 必须是 JSON 字符串")
-                    try:
-                        parsed_arguments = json.loads(
-                            arguments,
-                            parse_constant=cls._reject_non_json_constant,
-                        )
-                    except (TypeError, ValueError, json.JSONDecodeError):
-                        cls._invalid("assistant tool call 的 arguments 必须是合法 JSON 对象")
-                    if not isinstance(parsed_arguments, dict):
-                        cls._invalid("assistant tool call 的 arguments 必须是合法 JSON 对象")
+                    if not allow_invalid_arguments:
+                        try:
+                            parsed_arguments = json.loads(
+                                arguments,
+                                parse_constant=cls._reject_non_json_constant,
+                            )
+                        except (TypeError, ValueError, json.JSONDecodeError):
+                            cls._invalid("assistant tool call 的 arguments 必须是合法 JSON 对象")
+                        if not isinstance(parsed_arguments, dict):
+                            cls._invalid("assistant tool call 的 arguments 必须是合法 JSON 对象")
                     if call_id in seen_call_ids or call_id in batch:
                         cls._invalid(f"重复的 tool_call_id: {call_id}")
                     batch.add(call_id)
@@ -179,6 +185,51 @@ class ToolProtocolValidator:
         if isinstance(function, Mapping):
             return function.get("arguments")
         return raw_call.get("arguments")
+
+    @classmethod
+    def _is_receipted_argument_rejection(
+        cls,
+        messages: Sequence[Mapping[str, Any]],
+        assistant_index: int,
+        raw_calls: Sequence[Any],
+    ) -> bool:
+        """Allow invalid arguments only when the full batch is receipted unexecuted."""
+        call_ids: list[str] = []
+        for raw_call in raw_calls:
+            call_id, name = cls._tool_call_identity(raw_call)
+            if not call_id or not name:
+                return False
+            call_ids.append(call_id)
+        if not call_ids or len(set(call_ids)) != len(call_ids):
+            return False
+        receipts = messages[assistant_index + 1 : assistant_index + 1 + len(call_ids)]
+        if len(receipts) != len(call_ids):
+            return False
+        matched_ids: set[str] = set()
+        for receipt in receipts:
+            if str(receipt.get("role") or "") != "tool":
+                return False
+            call_id = str(receipt.get("tool_call_id") or "")
+            if call_id not in call_ids:
+                return False
+            raw_content = receipt.get("content")
+            if not isinstance(raw_content, str):
+                return False
+            try:
+                parsed = json.loads(raw_content)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return False
+            data = parsed.get("data") if isinstance(parsed, dict) else None
+            if (
+                not isinstance(parsed, dict)
+                or parsed.get("status") != "error"
+                or not isinstance(data, dict)
+                or data.get("executed") is not False
+                or data.get("reason") != "native_tool_arguments_invalid"
+            ):
+                return False
+            matched_ids.add(call_id)
+        return matched_ids == set(call_ids)
 
     @staticmethod
     def _reject_non_json_constant(value: str) -> None:

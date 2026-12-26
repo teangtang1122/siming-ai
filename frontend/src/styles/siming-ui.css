@@ -6,7 +6,7 @@
 
 /* Ant's default character counter is just below WCAG AA on light modals. */
 .ant-input-data-count {
-  color: #625f59;
+  color: var(--ant-color-text-secondary, #625f59);
 }
 
 html,

@@ -72,6 +72,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
   const reportRequestGate = useRef(createLatestRequestGate<string>())
   const activeReportIdRef = useRef<string | null>(null)
   const analysisGenerationRef = useRef(0)
+  const activeStreamAbortRef = useRef<(() => void) | null>(null)
   const { modelOptions, defaultModel, loading: modelsLoading } = useModelOptions('deconstruct')
 
   const appendReduceStatus = (line: string) => {
@@ -136,6 +137,8 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
 
   useEffect(() => {
     const reportGate = reportRequestGate.current
+    activeStreamAbortRef.current?.()
+    activeStreamAbortRef.current = null
     reportGate.invalidate()
     activeReportIdRef.current = null
     analysisGenerationRef.current += 1
@@ -145,6 +148,8 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
     fetchPreview()
     fetchReports()
     return () => {
+      activeStreamAbortRef.current?.()
+      activeStreamAbortRef.current = null
       reportGate.invalidate()
       activeReportIdRef.current = null
       analysisGenerationRef.current += 1
@@ -221,6 +226,85 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
   )
   const reportOutcome = useMemo(() => deconstructReportOutcome(progressReport), [progressReport])
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const handleSharedStreamEvent = (event: any): 'handled' | 'terminal' | false => {
+    switch (event.type) {
+      case 'map_chunk':
+        setProgressReport((prev) => {
+          if (!prev) return null
+          const next = [...(prev.chunk_results || [])]
+          const current = next.find((c) => c.index === event.index)
+          const entry: ChunkProgress = {
+            index: event.index,
+            status: event.status,
+            summary: event.summary,
+            characters: event.characters,
+            events: event.events,
+            highlights: event.highlights,
+            pacing: event.pacing,
+            narrative_mode: event.narrative_mode,
+            error: event.error,
+            raw: event.raw,
+            streaming: false,
+            stream_text: current?.stream_text,
+          }
+          const idx = next.findIndex((c) => c.index === event.index)
+          if (idx >= 0) next[idx] = entry
+          else next.push(entry)
+          return { ...prev, chunk_results: next }
+        })
+        return 'handled'
+      case 'map_progress':
+        setProgressReport((prev) => prev ? {
+          ...prev,
+          completed_chunks: event.completed,
+          failed_chunks: event.failed,
+          elapsed_seconds: event.elapsed_seconds,
+          avg_seconds_per_chunk: event.avg_seconds_per_chunk,
+          estimated_remaining_seconds: event.estimated_remaining_seconds,
+        } : null)
+        return 'handled'
+      case 'map_complete':
+        setProgressReport((prev) => prev ? {
+          ...prev,
+          phase: 'reduce',
+          completed_chunks: event.completed,
+          failed_chunks: event.failed,
+          elapsed_seconds: event.elapsed_seconds,
+        } : null)
+        return 'handled'
+      case 'reduce_start':
+        setReduceStreaming(true)
+        appendReduceStatus('正在启动自动合并...')
+        return 'handled'
+      case 'reduce_section_start':
+        setReduceStreaming(true)
+        appendReduceStatus(`[合并] 开始：${event.label || event.section}`)
+        return 'handled'
+      case 'reduce_section_complete':
+        appendReduceStatus(`[合并] 完成：${event.label || event.section}`)
+        return 'handled'
+      case 'reduce_section_error':
+        appendReduceStatus(`[合并] 失败：${event.label || event.section}：${event.error || '未知错误'}`)
+        return 'handled'
+      case 'reduce_token':
+        setReduceStreamText((prev) => prev + event.content)
+        return 'handled'
+      case 'reduce_complete': {
+        setReduceStreaming(false)
+        setStreamDisconnected(false)
+        const nextReport = event as DeconstructReport
+        setResult(nextReport)
+        setProgressReport(nextReport)
+        setAnalyzing(false)
+        fetchReports()
+        return 'terminal'
+      }
+      default:
+        return false
+    }
+  }
+
   const handleAnalyze = async () => {
     if (sourceMode === 'chapters' && selectedChapterIds.length === 0) {
       message.warning('请选择要拆书的章节')
@@ -268,7 +352,9 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
         }
 
     let activeReportId: string | undefined
-    apiClient.stream(
+    let terminalReceived = false
+    activeStreamAbortRef.current?.()
+    activeStreamAbortRef.current = apiClient.stream(
       `/projects/${projectId}/deconstruct/stream`,
       payload,
       (raw: string) => {
@@ -407,86 +493,21 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
               break
 
             case 'map_chunk':
-              setProgressReport((prev) => {
-                if (!prev) return null
-                const next = [...(prev.chunk_results || [])]
-                const current = next.find((c) => c.index === event.index)
-                const entry: ChunkProgress = {
-                  index: event.index,
-                  status: event.status,
-                  summary: event.summary,
-                  characters: event.characters,
-                  events: event.events,
-                  highlights: event.highlights,
-                  pacing: event.pacing,
-                  narrative_mode: event.narrative_mode,
-                  error: event.error,
-                  raw: event.raw,
-                  streaming: false,
-                  stream_text: current?.stream_text,
-                }
-                const idx = next.findIndex((c) => c.index === event.index)
-                if (idx >= 0) next[idx] = entry
-                else next.push(entry)
-                return { ...prev, chunk_results: next }
-              })
-              break
-
             case 'map_progress':
-              setProgressReport((prev) => prev ? {
-                ...prev,
-                completed_chunks: event.completed,
-                failed_chunks: event.failed,
-                elapsed_seconds: event.elapsed_seconds,
-                avg_seconds_per_chunk: event.avg_seconds_per_chunk,
-                estimated_remaining_seconds: event.estimated_remaining_seconds,
-              } : null)
-              break
-
             case 'map_complete':
-              setProgressReport((prev) => prev ? {
-                ...prev,
-                phase: 'reduce',
-                completed_chunks: event.completed,
-                failed_chunks: event.failed,
-                elapsed_seconds: event.elapsed_seconds,
-              } : null)
-              break
-
             case 'reduce_start':
-              setReduceStreaming(true)
-              appendReduceStatus('正在启动自动合并...')
-              break
-
             case 'reduce_section_start':
-              setReduceStreaming(true)
-              appendReduceStatus(`[合并] 开始：${event.label || event.section}`)
-              break
-
             case 'reduce_section_complete':
-              appendReduceStatus(`[合并] 完成：${event.label || event.section}`)
-              break
-
             case 'reduce_section_error':
-              appendReduceStatus(`[合并] 失败：${event.label || event.section}：${event.error || '未知错误'}`)
-              break
-
             case 'reduce_token':
-              setReduceStreamText((prev) => prev + event.content)
+            case 'reduce_complete':
+              if (handleSharedStreamEvent(event) === 'terminal') {
+                terminalReceived = true
+              }
               break
-
-            case 'reduce_complete': {
-              setReduceStreaming(false)
-              setStreamDisconnected(false)
-              const report = event as DeconstructReport
-              setResult(report)
-              setProgressReport(report)
-              setAnalyzing(false)
-              fetchReports()
-              break
-            }
 
             case 'reduce_error':
+              terminalReceived = true
               setAnalyzing(false)
               setReduceStreaming(false)
               setProgressReport((prev) => prev ? {
@@ -498,6 +519,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
               break
 
             case 'error':
+              terminalReceived = true
               setAnalyzing(false)
               setReduceStreaming(false)
               setProgressReport((prev) => prev ? {
@@ -521,6 +543,16 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
         } else {
           setAnalyzing(false)
           message.error(err.message || '拆书任务连接失败')
+        }
+      },
+      () => {
+        if (analysisGenerationRef.current !== analysisGeneration || terminalReceived) return
+        setReduceStreaming(false)
+        if (activeReportId) {
+          setStreamDisconnected(true)
+        } else {
+          setAnalyzing(false)
+          message.warning('拆书流连接已提前关闭，请刷新或重试')
         }
       },
     )
@@ -552,7 +584,9 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
       map_concurrency: mapConcurrency,
     }
 
-    apiClient.stream(
+    let rerunTerminalReceived = false
+    activeStreamAbortRef.current?.()
+    activeStreamAbortRef.current = apiClient.stream(
       `/projects/${projectId}/deconstruct/${report.id}/rerun-failed/stream`,
       payload,
       (raw: string) => {
@@ -626,82 +660,21 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
               })
               break
             case 'map_chunk':
-              setProgressReport((prev) => {
-                if (!prev) return null
-                const next = [...(prev.chunk_results || [])]
-                const current = next.find((c) => c.index === event.index)
-                const entry: ChunkProgress = {
-                  index: event.index,
-                  status: event.status,
-                  summary: event.summary,
-                  characters: event.characters,
-                  events: event.events,
-                  highlights: event.highlights,
-                  pacing: event.pacing,
-                  narrative_mode: event.narrative_mode,
-                  error: event.error,
-                  raw: event.raw,
-                  streaming: false,
-                  stream_text: current?.stream_text,
-                }
-                const idx = next.findIndex((c) => c.index === event.index)
-                if (idx >= 0) next[idx] = entry
-                else next.push(entry)
-                return { ...prev, chunk_results: next }
-              })
-              break
             case 'map_progress':
-              setProgressReport((prev) => prev ? {
-                ...prev,
-                completed_chunks: event.completed,
-                failed_chunks: event.failed,
-                elapsed_seconds: event.elapsed_seconds,
-                avg_seconds_per_chunk: event.avg_seconds_per_chunk,
-                estimated_remaining_seconds: event.estimated_remaining_seconds,
-              } : null)
-              break
             case 'map_complete':
-              setProgressReport((prev) => prev ? {
-                ...prev,
-                phase: 'reduce',
-                completed_chunks: event.completed,
-                failed_chunks: event.failed,
-                elapsed_seconds: event.elapsed_seconds,
-              } : null)
-              break
             case 'reduce_start':
-              setReduceStreaming(true)
-              appendReduceStatus('正在启动自动合并...')
-              break
-
             case 'reduce_section_start':
-              setReduceStreaming(true)
-              appendReduceStatus(`[合并] 开始：${event.label || event.section}`)
-              break
-
             case 'reduce_section_complete':
-              appendReduceStatus(`[合并] 完成：${event.label || event.section}`)
-              break
-
             case 'reduce_section_error':
-              appendReduceStatus(`[合并] 失败：${event.label || event.section}：${event.error || '未知错误'}`)
-              break
-
             case 'reduce_token':
-              setReduceStreamText((prev) => prev + event.content)
+            case 'reduce_complete':
+              if (handleSharedStreamEvent(event) === 'terminal') {
+                rerunTerminalReceived = true
+              }
               break
-            case 'reduce_complete': {
-              setReduceStreaming(false)
-              setStreamDisconnected(false)
-              const nextReport = event as DeconstructReport
-              setResult(nextReport)
-              setProgressReport(nextReport)
-              setAnalyzing(false)
-              fetchReports()
-              break
-            }
             case 'reduce_error':
             case 'error':
+              rerunTerminalReceived = true
               setAnalyzing(false)
               setReduceStreaming(false)
               setProgressReport((prev) => prev ? {
@@ -718,6 +691,11 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
       },
       () => {
         if (analysisGenerationRef.current !== analysisGeneration) return
+        setReduceStreaming(false)
+        setStreamDisconnected(true)
+      },
+      () => {
+        if (analysisGenerationRef.current !== analysisGeneration || rerunTerminalReceived) return
         setReduceStreaming(false)
         setStreamDisconnected(true)
       },
@@ -780,7 +758,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
                           display: 'flex',
                           gap: 10,
                           padding: '8px 12px',
-                          borderBottom: index === (preview?.chapters.length || 0) - 1 ? 'none' : '1px solid #f5f5f5',
+                          borderBottom: index === (preview?.chapters.length || 0) - 1 ? 'none' : '1px solid var(--ant-color-border-secondary)',
                         }}
                       >
                         <Checkbox
@@ -953,7 +931,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
                           fontSize: 11,
                           whiteSpace: 'pre-wrap',
                           wordBreak: 'break-all',
-                          background: '#f5f5f5',
+                          background: 'var(--ant-color-fill-quaternary)',
                           padding: 8,
                           borderRadius: 4,
                           marginTop: 8,
@@ -997,7 +975,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
                             border: '1px solid #f0f0f0',
                             borderRadius: 6,
                             marginBottom: 8,
-                            background: chunk.status === 'pending' ? '#fafafa' : '#fff',
+                            background: chunk.status === 'pending' ? 'var(--ant-color-fill-quaternary)' : 'var(--ant-color-bg-container)',
                           }}
                         >
                           <Space size={6} wrap style={{ marginBottom: 6 }}>
@@ -1031,7 +1009,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
                           )}
                           {chunk.stream_text && (
                             <details open={chunk.streaming}>
-                              <summary style={{ cursor: 'pointer', fontSize: 12, color: '#1677ff' }}>
+                              <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--ant-color-primary)' }}>
                                 {chunk.streaming ? '实时原文输出' : '模型原文输出'}
                               </summary>
                               <pre style={{
@@ -1040,7 +1018,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
                                 fontSize: 11,
                                 whiteSpace: 'pre-wrap',
                                 wordBreak: 'break-all',
-                                background: '#fafafa',
+                                background: 'var(--ant-color-fill-quaternary)',
                                 padding: 8,
                               }}>
                                 {chunk.stream_text}
@@ -1049,8 +1027,8 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
                           )}
                           {chunk.raw && (
                             <details>
-                              <summary style={{ cursor: 'pointer', fontSize: 12, color: '#1677ff' }}>原始JSON</summary>
-                              <pre style={{ maxHeight: 180, overflow: 'auto', fontSize: 11, background: '#fafafa', padding: 8 }}>
+                              <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--ant-color-primary)' }}>原始JSON</summary>
+                              <pre style={{ maxHeight: 180, overflow: 'auto', fontSize: 11, background: 'var(--ant-color-fill-quaternary)', padding: 8 }}>
                                 {JSON.stringify(chunk.raw, null, 2)}
                               </pre>
                             </details>
@@ -1135,7 +1113,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
             {plotTypeTimeline.length > 0 ? (
               <div style={{ position: 'relative', padding: '10px 0' }}>
                 <div style={{
-                  position: 'relative', height: 50, background: '#f5f5f5', borderRadius: 25,
+                  position: 'relative', height: 50, background: 'var(--ant-color-fill-quaternary)', borderRadius: 25,
                   margin: '0 0 8px 0', overflow: 'visible',
                 }}>
                   {plotTypeTimeline.map((node, index) => (
@@ -1167,7 +1145,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
             {plotTypeTimeline.length > 0 && (
               <div style={{ marginTop: 12 }}>
                 {plotTypeTimeline.map((node, index) => (
-                  <div key={index} style={{ marginBottom: 6, padding: '6px 10px', background: '#fafafa', borderRadius: 4 }}>
+                  <div key={index} style={{ marginBottom: 6, padding: '6px 10px', background: 'var(--ant-color-fill-quaternary)', borderRadius: 4 }}>
                     <Space size={4}>
                       <Tag color={PLOT_TYPE_COLOR[node.type]}>{PLOT_TYPE_LABEL[node.type] || node.type}</Tag>
                       <Tag color={IMPORTANCE_COLOR[node.importance]}>{node.importance === 'high' ? '关键' : node.importance === 'medium' ? '重要' : '次要'}</Tag>
@@ -1201,7 +1179,7 @@ function DeconstructPage({ projectId }: DeconstructPageProps) {
 
           {finalResult.rhythm_curve && finalResult.rhythm_curve.length > 0 && (
             <Card title={<span><FieldTimeOutlined /> 叙事节奏曲线</span>} style={{ marginBottom: 16 }}>
-              <div style={{ position: 'relative', height: 80, background: '#fafafa', borderRadius: 4, margin: '10px 0' }}>
+              <div style={{ position: 'relative', height: 80, background: 'var(--ant-color-fill-quaternary)', borderRadius: 4, margin: '10px 0' }}>
                 {finalResult.rhythm_curve.map((point, index) => {
                   const paceHeight: Record<string, number> = { slow: 20, medium: 40, fast: 60, intense: 80 }
                   return (

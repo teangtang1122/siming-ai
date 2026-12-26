@@ -391,7 +391,7 @@ def heartbeat_operation(
 
 async def heartbeat_loop(operation_id: str, *, interval_seconds: float = 5.0) -> None:
     while True:
-        heartbeat_operation(operation_id)
+        await asyncio.to_thread(heartbeat_operation, operation_id)
         await asyncio.sleep(interval_seconds)
 
 

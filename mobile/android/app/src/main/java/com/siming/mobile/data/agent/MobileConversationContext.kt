@@ -163,8 +163,12 @@ internal data class MobileConversationTurn(
         get() = messages.firstOrNull()?.role == "user" &&
             messages.lastOrNull()?.role == "assistant" &&
             messages.size == 2
+    val isContextPrepRetryError: Boolean
+        get() = isClosed && status == "error" &&
+            messages[1].toolLogs.isEmpty() &&
+            (messages[1].content.contains("上下文准备受阻") || messages[1].content.contains("历史整理"))
     val isCheckpointEligible: Boolean
-        get() = isClosed && status == "completed" &&
+        get() = isClosed && (status == "completed" || isContextPrepRetryError) &&
             messages[0].content.isNotBlank() && messages[1].content.isNotBlank() &&
             messages[1].sequenceNo == messages[0].sequenceNo + 1L
 
@@ -593,7 +597,7 @@ internal data class MobilePriorAuthorQuoteDecision(
         require(messageId.isNotBlank() && startChar >= 0 && endChar > startChar) {
             "prior author quote state identity 无效"
         }
-        require(quoteSha256.matches(SHA256_PATTERN)) { "prior author quote state hash 无效" }
+        require(quoteSha256.isEmpty() || quoteSha256.matches(SHA256_PATTERN)) { "prior author quote state hash 无效" }
         require(status in setOf("active", "superseded")) { "prior author quote state status 无效" }
     }
 }
@@ -1164,8 +1168,8 @@ internal data class MobileToolTransaction(
             "工具事务标识或状态无效"
         }
         require(calls.isNotEmpty()) { "工具事务至少包含一个调用" }
-        require(calls.all { it.id.isNotBlank() && it.name.isNotBlank() && it.argumentsJson.isNotBlank() }) {
-            "工具调用缺少 ID、名称或参数 JSON"
+        require(calls.all { it.id.isNotBlank() && it.name.isNotBlank() }) {
+            "工具调用缺少 ID 或名称"
         }
         require(calls.map(MobileToolCallRecord::id).distinct().size == calls.size) { "工具调用 ID 重复" }
         require(results.map(MobileToolResultRecord::toolCallId).distinct().size == results.size) {
@@ -1466,6 +1470,7 @@ internal object MobileToolProtocolValidator {
                         MobileConversationContextErrorCode.TOOL_CAPABILITY_UNAVAILABLE,
                         "消息包含原生 tool_calls，但模型不支持",
                     )
+                    val allowInvalidArguments = isReceiptedArgumentRejection(messages, index, calls)
                     calls.forEach { call ->
                         val id = call.string("id").ifBlank { call.string("call_id") }
                         val function = call["function"] as? JsonObject
@@ -1474,7 +1479,15 @@ internal object MobileToolProtocolValidator {
                             MobileConversationContextErrorCode.PROTOCOL_INVALID,
                             "assistant tool_call 缺少 ID 或函数名",
                         )
-                        requireMobileNativeToolArgumentsObject(call)
+                        if (allowInvalidArguments) {
+                            val rawArgs = function?.get("arguments") ?: call["arguments"]
+                            if (rawArgs !is JsonPrimitive || !rawArgs.isString) fail(
+                                MobileConversationContextErrorCode.PROTOCOL_INVALID,
+                                "assistant tool_call arguments 必须是 JSON 字符串",
+                            )
+                        } else {
+                            requireMobileNativeToolArgumentsObject(call)
+                        }
                         if (!allCallIds.add(id)) fail(
                             MobileConversationContextErrorCode.PROTOCOL_INVALID,
                             "tool_call_id 在当前请求中重复",
@@ -1519,6 +1532,38 @@ internal object MobileToolProtocolValidator {
                 "checkpoint 不能与最新用户消息合并",
             )
         }
+    }
+
+    private fun isReceiptedArgumentRejection(
+        messages: List<JsonObject>,
+        assistantIndex: Int,
+        calls: List<JsonObject>,
+    ): Boolean {
+        val callIds = calls.map { it.string("id").ifBlank { it.string("call_id") } }
+        if (callIds.isEmpty() || callIds.any(String::isBlank) || callIds.distinct().size != callIds.size) {
+            return false
+        }
+        val endIndex = assistantIndex + 1 + callIds.size
+        if (endIndex > messages.size) return false
+        val receipts = messages.subList(assistantIndex + 1, endIndex)
+        val matched = mutableSetOf<String>()
+        for (receipt in receipts) {
+            if (receipt.string("role") != "tool") return false
+            val callId = receipt.string("tool_call_id")
+            if (callId !in callIds) return false
+            val parsed = runCatching {
+                Json.parseToJsonElement(receipt.string("content")) as? JsonObject
+            }.getOrNull() ?: return false
+            val data = parsed["data"] as? JsonObject ?: return false
+            if (parsed.string("status") != "error" ||
+                data["executed"] != JsonPrimitive(false) ||
+                data.string("reason") != "native_tool_arguments_invalid"
+            ) {
+                return false
+            }
+            matched += callId
+        }
+        return matched == callIds.toSet()
     }
 
     private fun fail(code: String, detail: String): Nothing =

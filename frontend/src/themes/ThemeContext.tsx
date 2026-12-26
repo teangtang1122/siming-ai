@@ -70,6 +70,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // a global 0.01ms CSS duration breaks popup placement in reduced-motion mode.
   const themeConfig = {
     ...currentTheme.config,
+    cssVar: true,
     token: {
       ...currentTheme.config.token,
       motion: !reduceMotion,
@@ -82,10 +83,19 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // Apply CSS variables to :root for CSS token usage
   useEffect(() => {
     const root = document.documentElement
+    const isDark = themeKey === 'yedu'
+    root.style.colorScheme = isDark ? 'dark' : 'light'
+    root.dataset.theme = themeKey
     const token = currentTheme.config.token
     if (token) {
+      const primary = token.colorPrimary || ''
       const entries: Record<string, string> = {
-        '--ant-color-primary': token.colorPrimary || '',
+        '--ant-color-primary': primary,
+        '--ant-color-primary-bg': isDark ? 'rgba(200, 149, 108, 0.16)' : 'rgba(139, 94, 60, 0.10)',
+        '--ant-color-primary-border': isDark ? 'rgba(200, 149, 108, 0.42)' : 'rgba(139, 94, 60, 0.35)',
+        '--ant-color-bg-text-hover': isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(44, 42, 39, 0.05)',
+        '--ant-color-fill-quaternary': isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(44, 42, 39, 0.03)',
+        '--ant-color-info': token.colorInfo || primary,
         '--ant-color-success': token.colorSuccess || '',
         '--ant-color-success-bg': token.colorSuccessBg || '',
         '--ant-color-success-border': token.colorSuccessBorder || '',
@@ -118,13 +128,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       // Also set component-specific overrides from components config
       const comps = currentTheme.config.components
       if (comps?.Tabs) {
-        entries['--ant-color-primary-hover'] = (comps.Tabs as any).itemHoverColor || token.colorPrimary || ''
+        entries['--ant-color-primary-hover'] = (comps.Tabs as any).itemHoverColor || primary
       }
       Object.entries(entries).forEach(([k, v]) => {
         if (v) root.style.setProperty(k, v)
       })
     }
-  }, [currentTheme])
+  }, [currentTheme, themeKey])
 
   return (
     <ThemeContext.Provider value={{ currentTheme, setTheme, themes: THEMES }}>

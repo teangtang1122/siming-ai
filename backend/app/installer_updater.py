@@ -589,9 +589,11 @@ def download_and_stage_update(
                     continue
                 actual_sha256 = legacy._sha256_file(partial)
                 if actual_sha256 != expected_sha256:
-                    raise RuntimeError(
-                        "Downloaded update checksum does not match the release manifest."
+                    partial.unlink(missing_ok=True)
+                    download_errors.append(
+                        f"{candidate.get('label') or candidate.get('key')}: 下载文件 SHA256 校验不匹配"
                     )
+                    continue
                 partial.replace(target)
                 selected_source = candidate
                 break

@@ -19,6 +19,7 @@ import { PersistentOutcome } from '../interaction'
 import type { OperationOutcome } from '../interaction'
 import { AssistantMessageTime } from './MessageTime'
 import { ContextInspectorButton } from '../../shared/ui/ContextInspectorButton'
+import { SimpleMarkdown } from '../../shared/ui/SimpleMarkdown'
 import { ReasoningDisclosure } from './ReasoningDisclosure'
 import type {
   WorkspaceAssistantMessage,
@@ -110,7 +111,7 @@ function OutlineDraftReviewActions({
   return (
     <Space size={4} wrap>
       <Button size="small" icon={<BranchesOutlined />} onClick={() => void run('open')}>查看并编辑</Button>
-      <Button size="small" type="primary" icon={<SaveOutlined />} loading={working === 'confirm'} onClick={() => void run('confirm')}>确认大纲</Button>
+      <Button size="small" icon={<SaveOutlined />} loading={working === 'confirm'} onClick={() => void run('confirm')}>确认大纲</Button>
       <Button size="small" type="primary" loading={working === 'confirm_and_write'} onClick={() => void run('confirm_and_write')}>确认并写章</Button>
       <Button size="small" icon={<ReloadOutlined />} loading={working === 'regenerate'} onClick={() => void run('regenerate')}>重新规划</Button>
       <Button size="small" danger icon={<DeleteOutlined />} loading={working === 'discard'} onClick={() => void run('discard')}>丢弃</Button>
@@ -297,23 +298,12 @@ export function MessageList({
   activeOutlineDraftStatus = null,
 }: MessageListProps) {
   return (
-    <>
+    <div className="workspace-assistant-messages-wrap">
       <div
         className="workspace-assistant-messages"
         ref={messagesRef}
         onScroll={onScroll}
       >
-        {showScrollBottom && (
-          <button
-            type="button"
-            className="workspace-assistant-scroll-bottom"
-            onClick={onScrollToBottom}
-            title="滚动到底部"
-          >
-            <DownOutlined />
-          </button>
-        )}
-
         {messages.length > 0 ? (
           messages.map((item, index) => (
             <div
@@ -344,9 +334,15 @@ export function MessageList({
                   streaming={generating && item.status === 'running'}
                 />
               )}
-              <Paragraph style={{ marginTop: 6, marginBottom: 6, whiteSpace: 'pre-wrap' }}>
-                {item.content}
-              </Paragraph>
+              {item.role === 'assistant' ? (
+                <div style={{ marginTop: 6, marginBottom: 6 }}>
+                  <SimpleMarkdown content={item.content} />
+                </div>
+              ) : (
+                <Paragraph style={{ marginTop: 6, marginBottom: 6, whiteSpace: 'pre-wrap' }}>
+                  {item.content}
+                </Paragraph>
+              )}
               {item.role === 'assistant' && item.navigation_action && (
                 <div className="workspace-assistant-message-action">
                   <MessageNavigationButton
@@ -433,6 +429,16 @@ export function MessageList({
         )}
 
       </div>
-    </>
+      {showScrollBottom && (
+        <button
+          type="button"
+          className="workspace-assistant-scroll-bottom"
+          onClick={onScrollToBottom}
+          title="滚动到底部"
+        >
+          <DownOutlined />
+        </button>
+      )}
+    </div>
   )
 }

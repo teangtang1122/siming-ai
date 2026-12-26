@@ -144,7 +144,9 @@ def _stage_contract(
             "返回 entries 数组和 relations 数组，不得重复实体或关系。"
             "entries 中每条对象必须含 title、dimension、content；地点 dimension 固定为 geography，"
             "势力 dimension 固定为 factions，不能省略或改用 type/entity_type。"
-            "关系必须含 source_title、target_title、relation_type、description、metadata。"
+            "关系必须含 source_title、target_title、relation_type、description、metadata；"
+            "其中 source_title 和 target_title 必须与本阶段 entries[].title 逐字完全一致，"
+            "不能使用简称、括号变体或未在 entries 中列出的名称。"
         ),
         "macro_outline": "返回 story_overview、core_conflict、ending_direction、target_chapters、volumes、stage_plan；每卷必须含 title、start_chapter、end_chapter、summary；只做全书宏观结构，不展开全部章节。",
         "opening_outline": OPENING_OUTLINE_INSTRUCTION.format(count=opening_chapter_count),
@@ -190,27 +192,7 @@ def _validate_stage(stage: str, data: dict[str, Any]) -> None:
         if invalid:
             raise ValueError("以下角色缺少角色类型或当前目标：" + "、".join(invalid[:5]))
     if stage == "locations":
-        entries = data.get("entries") if isinstance(data.get("entries"), list) else []
-        relations = data.get("relations") if isinstance(data.get("relations"), list) else []
-        if not entries:
-            raise ValueError("地点与势力阶段没有返回实体数组")
-        titles = {
-            _text(item.get("title")).casefold()
-            for item in entries
-            if isinstance(item, dict) and _text(item.get("title"))
-        }
-        invalid_relations = [
-            f"{_text(item.get('source_title')) or '未知起点'} → {_text(item.get('target_title')) or '未知终点'}"
-            for item in relations
-            if not isinstance(item, dict)
-            or not _text(item.get("source_title"))
-            or not _text(item.get("target_title"))
-            or not _text(item.get("relation_type"))
-            or _text(item.get("source_title")).casefold() not in titles
-            or _text(item.get("target_title")).casefold() not in titles
-        ]
-        if invalid_relations:
-            raise ValueError("以下地点关系缺少端点、类型或引用了不存在的实体：" + "、".join(invalid_relations[:5]))
+        _validate_locations_stage(data)
     if stage == "macro_outline":
         validate_stage_text_fields(stage, data)
         volumes = data.get("volumes") if isinstance(data.get("volumes"), list) else []
@@ -228,6 +210,44 @@ def _validate_stage(stage: str, data: dict[str, Any]) -> None:
             raise ValueError("以下分卷缺少有效章节范围或摘要：" + "、".join(invalid_volumes[:5]))
     if stage == "opening_outline":
         _validate_opening_outline(data)
+
+
+def _validate_locations_stage(data: dict[str, Any]) -> None:
+    entries = data.get("entries") if isinstance(data.get("entries"), list) else []
+    relations = data.get("relations") if isinstance(data.get("relations"), list) else []
+    if not entries:
+        raise ValueError("地点与势力阶段没有返回实体数组")
+    entry_titles = [
+        _text(item.get("title"))
+        for item in entries
+        if isinstance(item, dict) and _text(item.get("title"))
+    ]
+    title_set = {title.casefold() for title in entry_titles}
+    issues: list[str] = []
+    for item in relations:
+        if not isinstance(item, dict):
+            issues.append("存在非对象关系项")
+            continue
+        source = _text(item.get("source_title"))
+        target = _text(item.get("target_title"))
+        rel_type = _text(item.get("relation_type"))
+        reasons: list[str] = []
+        if not source:
+            reasons.append("缺少 source_title")
+        elif source.casefold() not in title_set:
+            reasons.append(f"起点“{source}”不在 entries[].title 中")
+        if not target:
+            reasons.append("缺少 target_title")
+        elif target.casefold() not in title_set:
+            reasons.append(f"终点“{target}”不在 entries[].title 中")
+        if not rel_type:
+            reasons.append("缺少 relation_type")
+        if reasons:
+            issues.append(f"{source or '未知起点'} → {target or '未知终点'}（{'，'.join(reasons)}）")
+    if issues:
+        available = "、".join(entry_titles[:20])
+        suffix = f"；请将端点逐字改为 entries 中已有的完整 title（可选：{available}），或将缺失实体补充到 entries 中" if available else ""
+        raise ValueError("以下地点关系校验未通过：" + "；".join(issues[:5]) + suffix)
 
 
 def _validate_opening_outline(data: dict[str, Any]) -> None:
