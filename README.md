@@ -14,8 +14,8 @@ Siming is a free and open-source, local-first AI workspace for planning, writing
 ![Windows 10+ x64](https://img.shields.io/badge/Windows-10%2B%20x64-2979ff?logo=windows11&logoColor=white)
 ![Android 8+](https://img.shields.io/badge/Android-8%2B-3c7a57?logo=android&logoColor=white)
 ![Gateway](https://img.shields.io/badge/Gateway-amd64%20%7C%20arm64-963a36?logo=docker&logoColor=white)
-[![Backend CI](https://github.com/teangtang1122/siming-ai/actions/workflows/backend-ci.yml/badge.svg?branch=main)](https://github.com/teangtang1122/siming-ai/actions/workflows/backend-ci.yml)
-[![Frontend CI](https://github.com/teangtang1122/siming-ai/actions/workflows/frontend-ci.yml/badge.svg?branch=main)](https://github.com/teangtang1122/siming-ai/actions/workflows/frontend-ci.yml)
+[![Architecture CI](https://github.com/teangtang1122/siming-ai/actions/workflows/architecture-ci.yml/badge.svg?branch=main)](https://github.com/teangtang1122/siming-ai/actions/workflows/architecture-ci.yml)
+[![Release Gate](https://github.com/teangtang1122/siming-ai/actions/workflows/release-gate.yml/badge.svg?branch=main)](https://github.com/teangtang1122/siming-ai/actions/workflows/release-gate.yml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-3c7a57.svg)](LICENSE)
 
 [下载 Windows 安装版](https://github.com/teangtang1122/siming-ai/releases/latest/download/Siming-Setup.exe) · [Gitee 镜像下载（大陆网络较慢时备用）](https://gitee.com/teangtang13/siming-ai/releases) · [本地模型](#本地模型) · [跨设备指南](docs/gateway-mobile.md) · [反馈问题](https://github.com/teangtang1122/siming-ai/issues/new/choose) · [版本记录](https://github.com/teangtang1122/siming-ai/releases)
@@ -29,7 +29,7 @@ Siming is a free and open-source, local-first AI workspace for planning, writing
 
 *新书立项工作台：先形成一套故事方向，再通过对话持续调整角色、世界观、卷纲和前 3 章细纲。图中内容均为虚构演示数据。*
 
-> **当前版本 3.5.4**：手机支持保存多组 API、同一立项新建和切换对话；修复历史整理输出超限恢复、模型请求参数兼容、建档工具参数修正和桌宠黑底问题。PC、Android 和 Gateway 同步版本号。完整变化见 [3.5.4 发布说明](docs/release-notes-3.5.4.md)。
+> **当前版本 3.5.5**：全面提升建档、上下文准备、工具调用参数纠错与新书立项稳定性，重构写作台与助手交互体验，并集中修复 PC 后端、PC 前端与 Android 端 40 余项隐蔽缺陷。PC、Android 和 Gateway 同步版本号。完整变化见 [3.5.5 发布说明](docs/release-notes-3.5.5.md)。
 >
 > **模型实测：OpenAI GPT-6-Luna 已通过 PC 立项、章节草稿生成及用户复测；DeepSeek 已通过 PC 建档实测；本地 Qwen3.8 27B Q3 在 64K 上下文配置下已完成立项、写作、建档流程。各项测试的范围见下方[已实测模型](#已实测模型)，不代表所有轮次都不会失败。**
 
