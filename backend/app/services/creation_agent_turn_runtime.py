@@ -83,7 +83,6 @@ class CreationAgentTurnInput:
     model: str | None
     conversation_id: str | None
     assistant_message_id: str | None
-    local_cli_read_paths: tuple[str, ...]
     reference_context: ReferenceContext | None = None
     request_provider: Any = None
 
@@ -497,11 +496,7 @@ class _CreationModelContextRuntime:
         context = self.context
         request = context.request
         current_user, turns, execution_ledger = self.load_projection()
-        budget_tool_schemas = self._budget_tool_schemas(
-            protocol=protocol,
-            current_tools=current_tools,
-            provider_protocol_state=provider_protocol_state,
-        )
+        budget_tool_schemas = tuple(current_tools)
         result_token_reserve = max_model_visible_result_tokens_for_open_tool_schemas(
             budget_tool_schemas,
             resolve_tool=registry.get,
@@ -543,11 +538,7 @@ class _CreationModelContextRuntime:
             system_prompt=system_prompt,
             current_tools=tuple(current_tools),
             reload_turns=reload_turns,
-            active_tool_category_hash=(
-                canonical_sha256(list(budget_tool_schemas))
-                if protocol == "direct_mcp"
-                else None
-            ),
+            active_tool_category_hash=None,
             current_ledger=tuple(current_ledger),
             delivered_transactions=tuple(delivered_transactions),
             trusted_execution_ledger=execution_ledger.trusted_entries,
@@ -565,7 +556,6 @@ class _CreationModelContextRuntime:
             ),
             model_capability=ModelToolCapability(
                 supports_native_tool_calling=protocol == "native",
-                direct_mcp_validated=protocol == "direct_mcp",
             ),
             event_sink=self.emit_context_event,
         )
@@ -651,18 +641,11 @@ async def _execute_agent(
             model=request.model,
             prepare_model_messages=model_context.prepare_model_messages,
             persist_runtime_state=model_context.persist_runtime_state,
-            local_cli_read_paths=list(request.local_cli_read_paths),
             reference_context=request.reference_context,
             turn_execution_id=request.client_turn_id,
             provider_max_tokens=lambda: model_context.output_reserve_tokens,
             provider_request_budget=lambda: model_context.request_budget,
             on_event=lambda event: _emit(context, publish, event),
-            direct_mcp_turn_guard={
-                "kind": "creation",
-                "session_id": request.session_id,
-                "conversation_id": str(context.conversation_id),
-                "assistant_message_id": str(context.assistant_message_id),
-            },
         )
 
     if request.request_provider is None:

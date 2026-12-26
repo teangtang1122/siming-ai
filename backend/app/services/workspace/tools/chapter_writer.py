@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from app.architecture.uow import commit_session
 
-from ....ai.local_cli_adapter import is_local_cli_provider
 from ....core.utils import count_words
 from ....database.models import (
     Chapter,
@@ -43,18 +42,8 @@ from ..generated_drafts import (
 from ..turn_control import AssistantTurnDirective, apply_turn_directive
 
 
-def _chapter_writer_provider(model: str | None) -> str:
-    try:
-        provider, _ = LLMGateway.model_identity(model, {"moshu_task_type": "writing"})
-        return provider
-    except Exception:
-        return (model or "").split(":", 1)[0].strip().lower()
-
-
 def _chapter_writer_limits(model: str | None) -> tuple[int, int]:
-    provider = _chapter_writer_provider(model)
-    if is_local_cli_provider(provider):
-        return 360, 7000
+    del model
     return 300, 7000
 
 
@@ -299,16 +288,12 @@ async def _generate_chapter_prose(
     )
     timeout_seconds, max_output_tokens = _chapter_writer_limits(model)
     max_output_tokens = min(max_output_tokens, max(1, manifest.output_reserve_tokens))
-    gateway_extra = LLMGateway.local_cli_extra_body(
-        model,
-        base={
-            "moshu_task_type": "writing",
-            "moshu_project_id": project_id,
-            "moshu_context_manifest_id": manifest.id,
-            "moshu_context_manifest_rendered": True,
-            "local_cli_isolated": True,
-        },
-    )
+    gateway_extra = {
+        "moshu_task_type": "writing",
+        "moshu_project_id": project_id,
+        "moshu_context_manifest_id": manifest.id,
+        "moshu_context_manifest_rendered": True,
+    }
     commit_session(db)
     try:
         result = await LLMGateway.chat_completion(

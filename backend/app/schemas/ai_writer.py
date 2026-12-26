@@ -58,15 +58,6 @@ class WorkspaceAssistantRequest(BaseModel):
         le=OUTLINE_PROPOSAL_MAX_NODES,
         description="Preferred number of consecutive outline chapters to plan",
     )
-    local_cli_read_permission_grant: Literal["none", "read_once"] = Field(
-        "none",
-        description="One-turn consent to snapshot explicitly named local paths for OpenCode",
-    )
-    local_cli_read_paths: list[str] = Field(
-        default_factory=list,
-        max_length=8,
-        description="Absolute files/directories explicitly confirmed by the user for this turn",
-    )
     model_route: Literal["pc", "mobile"] = "pc"
     mobile_provider: MobileProviderEnvelope | None = Field(
         None,

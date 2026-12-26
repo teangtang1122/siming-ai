@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.ai.local_cli_adapter import is_local_cli_provider
 from app.core.exceptions import ValidationError
 
 from .gateway import LLMGateway
@@ -21,9 +20,6 @@ class GatewayModelExecutor:
 
     def supports_tool_calling(self, model: str | None = None) -> bool:
         return LLMGateway.supports_tool_calling(model)
-
-    def local_cli_extra_body(self, model: str | None = None, **kwargs: Any) -> dict | None:
-        return LLMGateway.local_cli_extra_body(model, **kwargs)
 
     def select_model_for_task(self, **kwargs: Any):
         return LLMGateway.select_model_for_task(**kwargs)
@@ -43,9 +39,9 @@ class CloudOnlyGatewayModelExecutor(GatewayModelExecutor):
     @staticmethod
     def _require_cloud(model: str | None = None) -> None:
         provider = LLMGateway.provider_for_model(model)
-        if provider == "local_llama_cpp" or is_local_cli_provider(provider):
+        if provider == "local_llama_cpp":
             raise ValidationError(
-                "Docker Gateway 仅支持云端 API 模型；本地模型与 CLI 仍留在桌面端。"
+                "Docker Gateway 仅支持云端 API 模型；本地模型仍留在桌面端。"
             )
 
     async def chat_completion(self, **kwargs: Any) -> Any:
@@ -63,10 +59,6 @@ class CloudOnlyGatewayModelExecutor(GatewayModelExecutor):
     def supports_tool_calling(self, model: str | None = None) -> bool:
         self._require_cloud(model)
         return super().supports_tool_calling(model)
-
-    def local_cli_extra_body(self, model: str | None = None, **kwargs: Any) -> dict | None:
-        self._require_cloud(model)
-        return None
 
     def select_model_for_task(self, **kwargs: Any):
         selection = super().select_model_for_task(**kwargs)

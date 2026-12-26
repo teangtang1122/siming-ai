@@ -6505,12 +6505,10 @@
       "agent_execution": {
         "scope": "project",
         "label": "外部执行",
-        "description": "草稿缓冲和本机 CLI 运行管理",
+        "description": "草稿缓冲管理",
         "tools": [
           "append_draft_chunk",
-          "mark_draft_ready",
-          "start_local_cli_agent_run",
-          "wait_local_cli_agent_run"
+          "mark_draft_ready"
         ]
       },
       "memory": {
@@ -10865,5 +10863,5 @@
       }
     }
   },
-  "source_sha256": "7a4669991c26a1e91279aeda3811217f01c257ebc5697a3ffebbc65a85e10c8e"
+  "source_sha256": "2a8fa8b871f6b948351e7aa07e026366c38a726bcf4c931eac4a5c63cd5f133d"
 }

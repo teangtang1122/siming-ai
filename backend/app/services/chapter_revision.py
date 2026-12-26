@@ -7,7 +7,6 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from ..ai.local_cli_adapter import is_local_cli_provider
 from ..core.exceptions import LLMError, NotFoundError, ValidationError
 from ..core.utils import count_words
 from ..database.models import Chapter, Project
@@ -135,19 +134,12 @@ async def preview_de_ai_revision(
         revision_round=revision_round,
     )
     provider = LLMGateway.provider_for_model(model)
-    local_cli = is_local_cli_provider(provider)
-    request_body: dict[str, Any] = {
+    extra_body: dict[str, Any] = {
         "moshu_task_type": "writing",
         "moshu_project_id": project_id,
     }
-    if local_cli:
-        request_body.update({
-            "local_cli_isolated": True,
-            "local_cli_timeout_seconds": 600,
-        })
-    extra_body = LLMGateway.local_cli_extra_body(model, base=request_body)
     style_context = build_style_context(project, include_anti_ai=False, concise=True)
-    generation_timeout = 600 if local_cli else 240
+    generation_timeout = 240
     try:
         result = await LLMGateway.chat_completion(
             messages=[
@@ -188,7 +180,7 @@ async def preview_de_ai_revision(
     except Exception as exc:
         raise LLMError(f"去除 AI 味失败：{exc}") from exc
 
-    audit_timeout = 180 if local_cli else 90
+    audit_timeout = 90
 
     async def audit(label: str, system: str, prompt: str, parser: Any) -> dict[str, Any]:
         try:

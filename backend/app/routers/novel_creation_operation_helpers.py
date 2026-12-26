@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from app.ai.local_cli_adapter import is_local_cli_provider
 from app.modules.model_runtime.application.execution import model_executor as LLMGateway
 
 
@@ -24,8 +23,7 @@ def operation_model_identity(model: str | None) -> tuple[str | None, str]:
             {"moshu_task_type": "planning"},
         )
         model_label = f"{provider}:{model_name}"
-        tool_mode = "local_cli_stream" if is_local_cli_provider(provider) else "api_stream"
-        return model_label, tool_mode
+        return model_label, "api_stream"
     except Exception:
         return effective_model, "model_stream"
 

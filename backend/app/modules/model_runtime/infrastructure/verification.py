@@ -37,15 +37,6 @@ from ....core.exceptions import LLMError, LLMIncompleteResponseError, Validation
 from ....core.model_capacity_catalog import known_model_capacity, uses_documented_model_catalog
 from ..application.verification import ModelProbeRequest
 from .connection_recovery import call_with_connection_recovery
-from .local_cli import (
-    DEFAULT_CLI_MODELS,
-    DEFAULT_LOCAL_CLI_TIMEOUT,
-    LOCAL_CLI_TIMEOUT_GRACE_SECONDS,
-    LocalCLIAdapter,
-    detect_cli_quota_error,
-    is_local_cli_provider,
-    local_cli_model_options,
-)
 
 API_PROTOCOL_AUTO = "auto"
 API_PROTOCOL_CHAT = "chat_completions"
@@ -62,17 +53,6 @@ def _provider_label(provider: str) -> str:
         "deepseek": "DeepSeek",
         "qwen": "Tongyi Qwen",
         "gemini": "Google Gemini",
-        "claude_cli": "Claude Code CLI",
-        "codex_cli": "Codex CLI",
-        "opencode_cli": "OpenCode CLI",
-        "mimocode_cli": "MiMo Code CLI",
-        "cursor_cli": "Cursor Agent CLI",
-        "kilocode_cli": "Kilo Code CLI",
-        "qwen_code_cli": "Qwen Code CLI",
-        "hermes_cli": "Hermes Agent CLI",
-        "openclaw_cli": "OpenClaw CLI",
-        "dsh_cli": "DeepSeek Harness CLI",
-        "custom_cli": "Custom Local CLI",
     }
     return labels.get(provider, provider)
 
@@ -256,7 +236,7 @@ async def _probe_openai(request: ModelProbeRequest) -> dict:
                 raise model_connection_error(exc) from exc
             except OpenAIAPIError as exc:
                 status = _error_status(exc)
-                if status in {402, 429} or detect_cli_quota_error(str(exc)):
+                if status in {402, 429}:
                     raise LLMError(
                         f"{_provider_label(request.provider)} quota or rate limit reached"
                     ) from exc
@@ -359,8 +339,6 @@ async def _list_anthropic(request: ModelProbeRequest) -> list[dict]:
 
 class ProviderModelVerification:
     async def list_models(self, request: ModelProbeRequest) -> list[dict]:
-        if is_local_cli_provider(request.provider):
-            return local_cli_model_options(request.provider, request.cli_command, request.cli_args)
         if request.provider == "local_llama_cpp":
             return []
         if _is_anthropic(request.provider):
@@ -368,8 +346,6 @@ class ProviderModelVerification:
         return await _list_openai(request)
 
     async def verify(self, request: ModelProbeRequest) -> dict:
-        if is_local_cli_provider(request.provider):
-            return await self._verify_cli(request)
         if request.provider == "local_llama_cpp":
             if not request.model:
                 raise ValidationError("请选择已安装的本地模型")
@@ -421,47 +397,6 @@ class ProviderModelVerification:
                 "base_url": request.base_url,
             }
         return await _probe_openai(request)
-
-    async def _verify_cli(self, request: ModelProbeRequest) -> dict:
-        timeout = request.timeout_seconds or DEFAULT_LOCAL_CLI_TIMEOUT
-        adapter = LocalCLIAdapter(
-            api_key="",
-            base_url=request.provider,
-            cli_command=request.cli_command,
-            cli_args=request.cli_args,
-        )
-        model = request.model or DEFAULT_CLI_MODELS.get(
-            request.provider,
-            f"{request.provider}-default",
-        )
-        try:
-            result = await asyncio.wait_for(
-                adapter.chat_completion(
-                    messages=[
-                        {"role": "system", "content": "你是连接测试执行器。"},
-                        {"role": "user", "content": "只回复：连接成功"},
-                    ],
-                    model=model,
-                    temperature=0,
-                    max_tokens=32,
-                    extra_body={
-                        "local_cli_cwd": str(request.content_root or ""),
-                        "local_cli_timeout_seconds": timeout,
-                    },
-                ),
-                timeout=timeout + LOCAL_CLI_TIMEOUT_GRACE_SECONDS,
-            )
-        except TimeoutError as exc:
-            raise LLMError(f"{_provider_label(request.provider)} 在 {timeout} 秒内未响应") from exc
-        reply = str(result.get("content") or "").strip()
-        if not reply:
-            raise LLMError(f"{_provider_label(request.provider)} returned an empty response")
-        if "连接成功" not in reply:
-            raise LLMError(
-                f"{_provider_label(request.provider)} returned an unexpected "
-                f"test reply: {reply[:200]}"
-            )
-        return {"model": model, "reply": reply[:200]}
 
 
 __all__ = ["ProviderModelVerification"]

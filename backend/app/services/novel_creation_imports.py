@@ -15,7 +15,6 @@ from typing import Any
 from docx import Document as DocxDocument
 from sqlalchemy.orm import Session
 
-from app.ai.local_cli_adapter import is_local_cli_provider
 from app.architecture.uow import commit_session
 from app.core.json_repair import parse_json_object
 from app.database.session import SessionLocal
@@ -240,11 +239,7 @@ async def _model_extract_chunk(text: str, import_run: NovelCreationMaterialImpor
         model=model,
         temperature=0.1,
         max_tokens=5000,
-        extra_body=LLMGateway.local_cli_extra_body(
-            model,
-            cwd=str(content_root()),
-            base={"moshu_task_type": "planning", "moshu_storage_target": "creation_import"},
-        ) if is_local_cli_provider(LLMGateway.model_identity(model, {"moshu_task_type": "planning"})[0]) else None,
+        extra_body={"moshu_task_type": "planning", "moshu_storage_target": "creation_import"},
     )
     parsed = parse_json_object(_text(result.get("content")))
     if not isinstance(parsed, dict):
@@ -397,7 +392,7 @@ def create_material_import(
             effective = selection.model or model
             provider, model_name = LLMGateway.model_identity(effective, {"moshu_task_type": "planning"})
             model_source = f"{provider}:{model_name}"
-            tool_mode = "local_cli_stream" if is_local_cli_provider(provider) else "api_stream"
+            tool_mode = "api_stream"
         except Exception:
             pass
     operation = ensure_operation(

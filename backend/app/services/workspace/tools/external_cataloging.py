@@ -391,17 +391,10 @@ async def save_external_cataloging_candidates(db: Session, project_id: str, args
     complete = finalize and not errors and not missing
     run.status = "awaiting_confirmation" if complete else "extracting"
     run.error = None
-    binding = _managed_cataloging_binding(project_id=effective_project_id, job_id=job.id, chapter_id=chapter_id)
-    inline_apply = bool(complete and binding and job.execution_mode == "auto" and job.execution_backend == "local_cli_agent")
-    job.status = "running" if not complete or inline_apply else "waiting_confirmation"
-    job.blocked_chapter_id = chapter_id if complete and not inline_apply else None
+    job.status = "running" if not complete else "waiting_confirmation"
+    job.blocked_chapter_id = chapter_id if complete else None
     commit_session(db)
     auto_applied = False
-    if inline_apply:
-        from app.services.workspace.tools.cataloging import apply_pending_cataloging
-        result = await apply_pending_cataloging(db, effective_project_id, {"job_id": job.id})
-        auto_applied = result.get("status") == "ok"
-        commit_session(db)
     status = "error" if finalize and not complete else "skipped" if errors and not saved else "ok"
     return {"tool": tool, "status": status,
             "detail": "计划已完整提交" if complete else "计划尚未通过校验；候选已暂存，错误和缺项均须处理后再 finalize",

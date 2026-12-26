@@ -13,11 +13,10 @@ from .errors import ConversationContextError, ConversationContextErrorCode
 @dataclass(frozen=True)
 class ModelToolCapability:
     supports_native_tool_calling: bool
-    direct_mcp_validated: bool = False
 
     @property
     def agent_tools_available(self) -> bool:
-        return self.supports_native_tool_calling or self.direct_mcp_validated
+        return self.supports_native_tool_calling
 
 
 class ToolProtocolValidator:

@@ -270,8 +270,8 @@ _CATEGORY_DEFINITIONS = {
     "agent_execution": (
         "project",
         "外部执行",
-        "草稿缓冲和本机 CLI 运行管理",
-        "append_draft_chunk mark_draft_ready start_local_cli_agent_run wait_local_cli_agent_run",
+        "草稿缓冲管理",
+        "append_draft_chunk mark_draft_ready",
     ),
     "memory": (
         "project",

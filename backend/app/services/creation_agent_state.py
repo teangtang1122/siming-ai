@@ -48,7 +48,6 @@ class CreationTurnState:
     reply_diagnostics: list[dict[str, Any]] = field(default_factory=list)
     progress_events: list[dict[str, Any]] = field(default_factory=list)
     prompt_metrics: list[dict[str, Any]] = field(default_factory=list)
-    direct_mcp_calls: list[dict[str, Any]] = field(default_factory=list)
     tool_transactions: list[ToolTransaction] = field(default_factory=list)
     pending_transaction_receipts: dict[
         str, tuple[ToolExecutionReceipt, ...]

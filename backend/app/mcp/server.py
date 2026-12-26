@@ -19,12 +19,9 @@ from app.architecture.tool_categories import (
     tool_category_controller_schema,
 )
 from app.architecture.uow import commit_session
-from app.core.legacy_env import get_compatible_env
 from app.mcp.adapter import (
-    McpResultAuditError,
     execute_tool,
     list_mcp_tools,
-    project_tool_result,
     tool_result_payload,
 )
 from app.mcp.prompts import list_prompts, render_prompt
@@ -47,16 +44,7 @@ from app.services.tool_category_state import (
     record_creation_turn_write_result,
     replace_tool_categories,
 )
-from app.services.workspace.direct_mcp_run_log import (
-    WorkspaceDirectMcpRunLogError,
-    WorkspaceDirectMcpStepStart,
-    begin_workspace_direct_mcp_step,
-    cas_workspace_direct_mcp_lease,
-    claim_workspace_direct_mcp_step,
-    resolve_workspace_direct_mcp_lease,
-)
 from app.services.workspace.registry import registry
-from app.services.workspace.run_log import finish_run_step
 from app.version import APP_VERSION
 
 logger = logging.getLogger(__name__)
@@ -88,8 +76,7 @@ def handle_message(
     permission_pack: str | None = None,
     creation_session_id: str = "",
     tool_category_state_file: str = "",
-    direct_mcp_lease_token: str = "",
-) -> str:
+) -> str | None:
     """Process one JSON-RPC message and return the response string.
 
     Args:
@@ -127,7 +114,7 @@ def handle_message(
     elif method == "tools/call":
         return _handle_tools_call(
             msg_id, params, db, project_id, allowed_tiers, permission_pack,
-            creation_session_id, tool_category_state_file, direct_mcp_lease_token,
+            creation_session_id, tool_category_state_file,
         )
     elif method == "prompts/list":
         if permission_pack == "creation_session" or managed_workspace:
@@ -175,11 +162,6 @@ def _handle_tools_list(
 ) -> str:
     """Handle tools/list request."""
     tools = list_mcp_tools(allowed_tiers=allowed_tiers, permission_pack=permission_pack)
-    if permission_pack == "project_management" and tool_category_state_file:
-        allowed_names = {
-            definition.name for definition in registry.list_for_workspace_direct_mcp()
-        }
-        tools = [tool for tool in tools if tool.name in allowed_names]
     authorized_names = {tool.name for tool in tools}
     category_controlled = bool(tool_category_state_file) and permission_pack != "cataloging_worker"
     if tool_category_state_file:
@@ -410,14 +392,12 @@ def _creation_turn_write_scoped_call_result(
 def _turn_guard_scoped_call_result(
     db: Any,
     *,
-    project_id: str,
     permission_pack: str | None,
     tool_category_state_file: str,
-    direct_mcp_lease_token: str,
 ) -> McpToolResult | None:
     """Deny every managed-turn MCP call once a newer user supersedes it."""
 
-    if permission_pack not in {"project_management", "creation_session"}:
+    if permission_pack != "creation_session":
         return None
     try:
         state = read_tool_category_state(tool_category_state_file)
@@ -428,30 +408,13 @@ def _turn_guard_scoped_call_result(
         )
     guard = state.get("turn_guard")
     if not isinstance(guard, dict):
-        # Category state is also used by standalone MCP callers that are not
-        # attached to a durable Agent run.  Only an explicitly bound guard
-        # opts a surface into supersession checks.
         return None
     if db is None:
         active = False
     else:
-        # MCP tool execution commits or rolls back every preceding business
-        # call.  End the remaining read transaction so this check observes a
-        # superseding desktop process before dispatching the next handler.
         db.rollback()
         kind = str(guard.get("kind") or "")
-        if kind == "workspace":
-            try:
-                resolve_workspace_direct_mcp_lease(
-                    db,
-                    project_id=project_id,
-                    lease_token=direct_mcp_lease_token,
-                )
-            except WorkspaceDirectMcpRunLogError:
-                active = False
-            else:
-                active = True
-        elif kind == "creation":
+        if kind == "creation":
             from app.modules.assistant.infrastructure.models import (
                 SystemAssistantConversation,
                 SystemAssistantMessage,
@@ -500,8 +463,6 @@ def _record_scoped_tool_result(
     tool_name: str,
     arguments: dict[str, Any],
     result_payload: dict[str, Any],
-    run_step: WorkspaceDirectMcpStepStart | None = None,
-    replayed: bool = False,
 ) -> None:
     """Audit one scoped result and advance the shared creation write budget."""
 
@@ -511,10 +472,6 @@ def _record_scoped_tool_result(
         "status": result_payload.get("status"),
         "result": result_payload,
     }
-    if run_step is not None:
-        audit_record["assistant_run_step_id"] = str(run_step.step.id)
-        audit_record["result_ref"] = f"assistant_run_step:{run_step.step.id}"
-        audit_record["replayed"] = replayed
     append_tool_category_audit(tool_category_state_file, audit_record)
     if permission_pack != "creation_session":
         return
@@ -531,189 +488,11 @@ def _record_scoped_tool_result(
         append_tool_category_event(tool_category_state_file, boundary_event)
 
 
-def _begin_scoped_workspace_step(
-    db: Any,
-    *,
-    msg_id: Any,
-    project_id: str,
-    permission_pack: str | None,
-    tool_category_state_file: str,
-    tool_name: str,
-    arguments: dict[str, Any],
-    direct_mcp_lease_token: str,
-) -> WorkspaceDirectMcpStepStart | None:
-    if permission_pack != "project_management" or not tool_category_state_file:
-        return None
-    definition = registry.get(tool_name)
-    if definition is None:
-        raise WorkspaceDirectMcpRunLogError("Direct MCP 工具定义不存在")
-    if definition not in registry.list_for_workspace_direct_mcp():
-        raise WorkspaceDirectMcpRunLogError("Direct MCP 工具不在事务安全的当前作品范围内")
-    return begin_workspace_direct_mcp_step(
-        db,
-        state_file=tool_category_state_file,
-        project_id=project_id,
-        tool_name=tool_name,
-        arguments=arguments,
-        call_id=msg_id,
-        is_write=(
-            definition.writes_project_data
-            or definition.tool_type in {"write", "scheduler"}
-        ),
-        lease_token=direct_mcp_lease_token,
-    )
-
-
-def _payload_tool_result(tool_name: str, payload: dict[str, Any]) -> McpToolResult:
-    return project_tool_result(tool_name, payload)
-
-
-def _run_log_denial(tool_name: str, detail: str) -> dict[str, Any]:
-    return {
-        "tool": tool_name,
-        "status": "denied",
-        "detail": detail,
-        "data": {"reason": "direct_mcp_run_step_unavailable"},
-    }
-
-
-def _finish_scoped_workspace_step(
-    db: Any,
-    started: WorkspaceDirectMcpStepStart | None,
-    result: McpToolResult,
-    payload: dict[str, Any],
-) -> None:
-    if started is None or started.replayed:
-        return
-    step_model = type(started.step)
-    claimed = (
-        db.query(step_model)
-        .filter(
-            step_model.id == started.step.id,
-            step_model.status == "running",
-        )
-        .update(
-            {step_model.updated_at: step_model.updated_at},
-            synchronize_session=False,
-        )
-    )
-    if claimed != 1:
-        raise McpResultAuditError(
-            "Direct MCP RunStep is no longer running at finalization"
-        )
-    detail = str(payload.get("detail") or "")
-    finish_run_step(
-        db,
-        started.step,
-        status=str(payload.get("status") or ("error" if result.is_error else "ok")),
-        result=payload,
-        detail=detail,
-        error=detail if result.is_error else None,
-        commit=False,
-        allow_partial_commit_refs=False,
-    )
-
-
-def _scoped_result_audit_sink(
-    db: Any,
-    started: WorkspaceDirectMcpStepStart | None,
-):
-    if started is None or started.replayed:
-        return None
-
-    def persist(payload: dict[str, Any], result: McpToolResult) -> None:
-        _finish_scoped_workspace_step(db, started, result, payload)
-
-    return persist
-
-
-def _scoped_result_audit_guard(
-    db: Any,
-    started: WorkspaceDirectMcpStepStart | None,
-    *,
-    project_id: str,
-    lease_token: str,
-    tool_name: str,
-):
-    if started is None or started.replayed:
-        return None
-
-    def validate() -> dict[str, Any] | None:
-        active = cas_workspace_direct_mcp_lease(
-            db,
-            project_id=project_id,
-            run_id=str(started.step.run_id),
-            step_id=str(started.step.id),
-            iteration=int(started.step.iteration or 0),
-            lease_token=lease_token,
-        )
-        if active:
-            return None
-        return {
-            "tool": tool_name,
-            "status": "denied",
-            "detail": "当前作者回合已取消、替代或失去 Direct MCP lease；未提交工具结果。",
-            "data": {"reason": "turn_superseded"},
-        }
-
-    return validate
-
-
-def _run_log_finalize_failure(tool_name: str, step_id: str) -> dict[str, Any]:
-    return {
-        "tool": tool_name,
-        "status": "error",
-        "detail": "工具可能已经执行，但持久回执未能闭合；为避免重复写入，本轮不会自动重放。",
-        "data": {
-            "reason": "direct_mcp_run_step_finalize_failed",
-            "step_id": step_id,
-        },
-    }
-
-
-def _close_failed_scoped_workspace_step(
-    db: Any,
-    started: WorkspaceDirectMcpStepStart | None,
-    *,
-    tool_name: str,
-) -> dict[str, Any]:
-    step_id = str(getattr(getattr(started, "step", None), "id", ""))
-    failure = _run_log_finalize_failure(tool_name, step_id)
-    rollback = getattr(db, "rollback", None)
-    if callable(rollback):
-        rollback()
-    if started is None or started.replayed:
-        return failure
-    step, claimed = claim_workspace_direct_mcp_step(db, started.step)
-    if not claimed:
-        try:
-            restored = json.loads(step.result_json or "") if step is not None else None
-        except (TypeError, json.JSONDecodeError):
-            restored = None
-        return restored if isinstance(restored, dict) else failure
-    if step is None:
-        db.rollback()
-        return failure
-    detail = str(failure["detail"])
-    finish_run_step(
-        db,
-        step,
-        status="error",
-        result=failure,
-        detail=detail,
-        error=detail,
-        allow_partial_commit_refs=False,
-    )
-    return failure
-
-
 def _scoped_call_gate_result(
     db: Any,
     *,
-    project_id: str,
     permission_pack: str | None,
     state_file: str,
-    lease_token: str,
     tool_name: str,
     arguments: dict[str, Any],
     allowed_tiers: set[str],
@@ -731,10 +510,8 @@ def _scoped_call_gate_result(
         return None
     guarded = _turn_guard_scoped_call_result(
         db,
-        project_id=project_id,
         permission_pack=permission_pack,
         tool_category_state_file=state_file,
-        direct_mcp_lease_token=lease_token,
     )
     if guarded is not None:
         return guarded
@@ -743,10 +520,6 @@ def _scoped_call_gate_result(
             allowed_tiers=allowed_tiers, permission_pack=permission_pack,
         )
     }
-    if permission_pack == "project_management":
-        authorized_names &= {
-            tool.name for tool in registry.list_for_workspace_direct_mcp()
-        }
     scoped = _category_scoped_call_result(tool_name, arguments, state_file, authorized_names)
     if scoped is not None or permission_pack != "creation_session":
         return scoped
@@ -762,58 +535,6 @@ def _scoped_call_gate_result(
     return None
 
 
-def _begin_or_replay_scoped_call(
-    db: Any,
-    *,
-    msg_id: Any,
-    project_id: str,
-    permission_pack: str | None,
-    state_file: str,
-    lease_token: str,
-    tool_name: str,
-    arguments: dict[str, Any],
-) -> tuple[WorkspaceDirectMcpStepStart | None, str | None]:
-    try:
-        started = _begin_scoped_workspace_step(
-            db,
-            msg_id=msg_id,
-            project_id=project_id,
-            permission_pack=permission_pack,
-            tool_category_state_file=state_file,
-            tool_name=tool_name,
-            arguments=arguments,
-            direct_mcp_lease_token=lease_token,
-        )
-    except WorkspaceDirectMcpRunLogError as exc:
-        payload = _run_log_denial(tool_name, str(exc))
-        if state_file:
-            _record_scoped_tool_result(
-                tool_category_state_file=state_file,
-                permission_pack=permission_pack,
-                tool_name=tool_name,
-                arguments=arguments,
-                result_payload=payload,
-            )
-        result = _payload_tool_result(tool_name, payload)
-        return None, _jsonrpc_result(msg_id, _tool_result_to_dict(result))
-    if started is None or not started.replayed:
-        return started, None
-    payload = started.replay_result or _run_log_denial(
-        tool_name, "Direct MCP 持久步骤缺少可恢复结果"
-    )
-    result = _payload_tool_result(tool_name, payload)
-    _record_scoped_tool_result(
-        tool_category_state_file=state_file,
-        permission_pack=permission_pack,
-        tool_name=tool_name,
-        arguments=arguments,
-        result_payload=payload,
-        run_step=started,
-        replayed=True,
-    )
-    return started, _jsonrpc_result(msg_id, _tool_result_to_dict(result))
-
-
 def _handle_tools_call(
     msg_id: Any,
     params: dict,
@@ -823,7 +544,6 @@ def _handle_tools_call(
     permission_pack: str | None = None,
     creation_session_id: str = "",
     tool_category_state_file: str = "",
-    direct_mcp_lease_token: str = "",
 ) -> str:
     """Handle one tools/call request from the blocking stdio server."""
     tool_name = params.get("name", "")
@@ -834,10 +554,8 @@ def _handle_tools_call(
 
     gated = _scoped_call_gate_result(
         db,
-        project_id=project_id,
         permission_pack=permission_pack,
         state_file=tool_category_state_file,
-        lease_token=direct_mcp_lease_token,
         tool_name=tool_name,
         arguments=arguments,
         allowed_tiers=allowed_tiers,
@@ -845,7 +563,6 @@ def _handle_tools_call(
     if gated is not None:
         return _jsonrpc_result(msg_id, _tool_result_to_dict(gated))
 
-    # If no db session, return error
     if db is None:
         result = make_text_result(
             json.dumps(
@@ -858,53 +575,17 @@ def _handle_tools_call(
         )
         return _jsonrpc_result(msg_id, _tool_result_to_dict(result))
 
-    started, early_response = _begin_or_replay_scoped_call(
-        db,
-        msg_id=msg_id,
-        project_id=project_id,
-        permission_pack=permission_pack,
-        state_file=tool_category_state_file,
-        lease_token=direct_mcp_lease_token,
-        tool_name=tool_name,
-        arguments=arguments,
-    )
-    if early_response is not None:
-        return early_response
     try:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            result = asyncio.run(execute_tool(
-                db, project_id, tool_name, arguments,
-                allowed_tiers=allowed_tiers,
-                permission_pack=permission_pack,
-                run_id=str(started.step.run_id) if started is not None else None,
-                creation_session_id=creation_session_id,
-                result_audit_sink=_scoped_result_audit_sink(db, started),
-                result_audit_guard=_scoped_result_audit_guard(
-                    db,
-                    started,
-                    project_id=project_id,
-                    lease_token=direct_mcp_lease_token,
-                    tool_name=tool_name,
-                ),
-            ))
-        else:
-            raise RuntimeError("Blocking MCP tools/call cannot run inside an event loop")
-    except (McpResultAuditError, RuntimeError) as exc:
-        logger.error(
-            "Direct MCP RunStep finalization failed run_step=%s tool=%s type=%s",
-            getattr(getattr(started, "step", None), "id", None),
-            tool_name,
-            type(exc).__name__,
-        )
-        failure = _close_failed_scoped_workspace_step(
-            db, started, tool_name=tool_name
-        )
-        return _jsonrpc_result(
-            msg_id,
-            _tool_result_to_dict(_payload_tool_result(tool_name, failure)),
-        )
+        asyncio.get_running_loop()
+    except RuntimeError:
+        result = asyncio.run(execute_tool(
+            db, project_id, tool_name, arguments,
+            allowed_tiers=allowed_tiers,
+            permission_pack=permission_pack,
+            creation_session_id=creation_session_id,
+        ))
+    else:
+        raise RuntimeError("Blocking MCP tools/call cannot run inside an event loop")
     result_payload = tool_result_payload(result, tool_name)
     if tool_category_state_file:
         _record_scoped_tool_result(
@@ -913,7 +594,6 @@ def _handle_tools_call(
             tool_name=tool_name,
             arguments=arguments,
             result_payload=result_payload,
-            run_step=started,
         )
     return _jsonrpc_result(msg_id, _tool_result_to_dict(result))
 
@@ -926,7 +606,6 @@ def serve_stdio(
     permission_pack: str | None = None,
     creation_session_id: str = "",
     tool_category_state_file: str = "",
-    direct_mcp_lease_token: str = "",
 ) -> None:
     """Run the MCP server over stdio (blocking).
 
@@ -948,23 +627,9 @@ def serve_stdio(
         raise ValueError("creation_session permission pack requires --creation-session-id")
     if permission_pack == "creation_session" and not tool_category_state_file:
         raise ValueError("creation_session permission pack requires --tool-category-state-file")
-    if (
-        permission_pack == "project_management"
-        and tool_category_state_file
-        and not direct_mcp_lease_token
-    ):
-        raise ValueError("managed workspace Direct MCP requires an opaque lease token")
     if tool_category_state_file:
         read_tool_category_state(tool_category_state_file)
-    managed_agent_kind = get_compatible_env("SIMING_MANAGED_AGENT_KIND").strip().lower()
-    if managed_agent_kind == "cataloging" and permission_pack in {
-        None,
-        "auto",
-        "cataloging_worker",
-    }:
-        resolved_pack = "cataloging_worker"
-        logger.info("Managed cataloging Agent: using compact MCP permission pack")
-    elif permission_pack == "auto" and db is not None:
+    if permission_pack == "auto" and db is not None:
         try:
             from app.services.external_agent.permissions import resolve_effective_pack
             result = resolve_effective_pack(db, project_id=project_id or None)
@@ -999,7 +664,6 @@ def serve_stdio(
             permission_pack=resolved_pack,
             creation_session_id=creation_session_id,
             tool_category_state_file=tool_category_state_file,
-            direct_mcp_lease_token=direct_mcp_lease_token,
         )
         if response is not None:
             stdout.write(response + "\n")

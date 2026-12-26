@@ -65,7 +65,6 @@ async def get_moshu_usage_guide(
                 "If the task is only information lookup and you are a local CLI agent, prefer reading the mirrored project files first. Use Siming MCP tools for writes, deletes, verification, progress reporting, and when the file mirror is missing or stale.",
                 "Do not edit project files directly. All writes/deletes/updates must use Siming MCP/API tools; Siming will refresh the file mirror after database writes.",
                 "默认使用 API-free 外部流程：除非用户明确说“使用司命内部 API/内部模型/系统模型额度”，不要调用内部模型工具。",
-                "如果用户希望 Siming 代为启动本机 Claude/Codex/opencode，而不是手动在外部 Agent 中操作，调用 start_local_cli_agent_run。",
                 "内部模型工具现在只通过 MCP permission pack: internal_llm 暴露；project_management 只用于 API-free 的项目创建、导入、写入、导出、技能和自动任务管理。",
                 "中文小说必须用中文保存角色名、别名、章节标题、摘要、大纲、事实和世界观；不要因为工具报错就改成英文或拼音。",
                 "先调用 list_projects 或 get_project_info 确认作品；所有项目写入工具都必须传入正确 project_id。",
@@ -92,13 +91,11 @@ async def get_moshu_usage_guide(
                 "读取返回的 project.id；之后所有写入都使用这个 project_id。",
                 "调用 get_project_archive_status 验证 chapters_count 是否正确。",
                 "如果用户还要建档，默认继续 cataloging_no_api；只有用户明确授权内部 API 时才走 cataloging_internal。",
-                "如果用户希望 Siming 启动本机 CLI 完成后续建档，调用 start_local_cli_agent_run(task_type='cataloging')。",
             ],
         },
         "cataloging_no_api": {
             "title": "API-free 建档，由外部 Agent 自己读章节并写入",
             "steps": [
-                "如果需要 Siming 代为启动本机 CLI，调用 start_local_cli_agent_run(task_type='cataloging')，再通过 AgentRun 事件查看进度。",
                 "调用 get_prompt_pack(pack_id='cataloging_external_no_api') 读取建档提示词和输出契约。",
                 "调用 start_external_cataloging_job 创建外部建档任务。",
                 "逐章 get_next_external_cataloging_chapter → read_cataloging_archive → save_external_cataloging_candidates(finalize=true)。",

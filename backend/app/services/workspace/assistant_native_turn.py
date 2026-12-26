@@ -172,7 +172,7 @@ class WorkspaceNativeTurn:
                 retry=1,
                 resume=8,
                 on_resume=on_resume,
-                extra_body=state.local_cli_extra_body,
+                extra_body=state.extra_body,
                 tools=tool_schemas,
                 tool_choice=tool_choice,
             )

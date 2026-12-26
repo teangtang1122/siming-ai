@@ -110,7 +110,7 @@ export default function ContextGovernanceSettingsPanel() {
       />
       <Modal title={editing ? '编辑上下文档案' : '添加上下文档案'} open={open} onCancel={() => setOpen(false)} onOk={() => form.submit()} destroyOnHidden>
         <Form form={form} layout="vertical" onFinish={save}>
-          <Form.Item name="provider" label="提供商" rules={[{ required: true, message: '请填写提供商' }]}><Input disabled={Boolean(editing)} placeholder="例如 openai 或 codex_cli" /></Form.Item>
+          <Form.Item name="provider" label="提供商" rules={[{ required: true, message: '请填写提供商' }]}><Input disabled={Boolean(editing)} placeholder="例如 openai 或 deepseek" /></Form.Item>
           <Form.Item name="model_name" label="模型" rules={[{ required: true, message: '请填写模型名' }]}><Input disabled={Boolean(editing)} placeholder="例如 gpt-4.1" /></Form.Item>
           <Form.Item name="context_window_tokens" label="上下文窗口 tokens" rules={[{ required: true }]}><InputNumber min={2048} max={10000000} style={{ width: '100%' }} /></Form.Item>
           <Form.Item name="max_output_tokens" label="最大输出 tokens"><InputNumber min={1} max={10000000} style={{ width: '100%' }} /></Form.Item>

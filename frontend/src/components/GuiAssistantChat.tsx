@@ -53,7 +53,6 @@ import { StructuredStageEditor } from './novel-creation/StructuredStageEditor'
 import { useModelOptions } from '../hooks/useModelOptions'
 import { createLatestRequestGate } from '../shared/latestRequest'
 import { motionAwareScrollBehavior } from '../utils/motion'
-import { extractExplicitLocalPaths } from '../utils/localCliPathGrant'
 import { apiDateTimeMs, formatApiDateTime } from '../utils/dateTime'
 import { AssistantMessageTime } from './assistant/MessageTime'
 import { ContextInspectorButton } from '../shared/ui/ContextInspectorButton'
@@ -455,9 +454,6 @@ function GuiAssistantChat() {
   } = useModelOptions('planning')
   const [selectedModelOverride, setSelectedModelOverride] = useState<string>()
   const selectedModel = selectedModelOverride || defaultModel || undefined
-  const selectedProvider = String(selectedModel || '').split(':', 1)[0]
-  const isLocalCliModel = selectedProvider.endsWith('_cli')
-  const supportsTransientCreationMcp = selectedProvider === 'opencode_cli'
   const creationAgentModelSource = selectedModelOverride
     ? 'conversation_override'
     : taskModel ? 'task_setting'
@@ -911,9 +907,7 @@ function GuiAssistantChat() {
   const runtimeQuotaLabel = creationAgentRuntime.quota_status === 'exhausted_or_limited'
     ? '额度：已耗尽或限流'
     : '额度：未检测'
-  const runtimeToolModeLabel = isLocalCliModel
-    ? '工具模式：本轮原生 Siming MCP'
-    : '工具模式：Creation Agent 原生工具调用'
+  const runtimeToolModeLabel = '工具模式：Creation Agent 原生工具调用'
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const activeStreamModeRef = useRef<'creation' | 'project' | null>(null)
@@ -1709,7 +1703,6 @@ function GuiAssistantChat() {
   const handleSystemAssistantMessage = async (
     displayText: string,
     referenceContext?: AssistantReferenceContext,
-    localCliReadPaths: string[] = [],
   ) => {
     setModelContextCapacityIssue(null)
     setAgentRuntimeOverride({})
@@ -1837,7 +1830,6 @@ function GuiAssistantChat() {
           {
             conversationId: durableTurn?.conversationId,
             assistantMessageId: durableTurn?.assistantMessageId,
-            localCliReadPaths,
             referenceContext,
             signal: activeTurnAbortController.signal,
             onEvent: appendProgressEvent,
@@ -2300,7 +2292,6 @@ function GuiAssistantChat() {
     originalInstruction: string,
     clarificationHistory: Array<{ question: string; answer: string }> = [],
     clarificationAnswer?: string,
-    readPaths: string[] = [],
   ) => {
     const resolvedInstruction = decision.resolved_instruction
       || clarificationAnswer
@@ -2338,12 +2329,10 @@ function GuiAssistantChat() {
       await handleSystemAssistantMessage(
         displayText,
         referenceContext,
-        readPaths,
       )
       return
     }
     await sendMessage({
-      readPaths,
       routedDisplayText: displayText,
       referenceContext,
       bypassDataRouting: true,
@@ -2351,7 +2340,6 @@ function GuiAssistantChat() {
   }
 
   const sendMessage = async (options?: {
-    readPaths?: string[]
     routedDisplayText?: string
     referenceContext?: AssistantReferenceContext
     bypassDataRouting?: boolean
@@ -2362,36 +2350,8 @@ function GuiAssistantChat() {
     const inputIsLongData = !options?.bypassDataRouting
       && pendingFiles.length === 0
       && rawInput.length > LONG_CREATION_TEXT_THRESHOLD
-    const permissionInstruction = inputIsLongData ? '' : dataSourceInstruction
     // Allow sending if there are pending files (even without text)
     if ((!text && pendingFiles.length === 0 && !pendingInputClarification) || streaming) return
-    const proposedReadPaths = supportsTransientCreationMcp
-      ? (options?.readPaths ?? extractExplicitLocalPaths(permissionInstruction))
-      : []
-    if (
-      supportsTransientCreationMcp
-      && options?.readPaths === undefined
-      && proposedReadPaths.length > 0
-    ) {
-      Modal.confirm({
-        title: '仅允许 OpenCode 读取这些路径一次？',
-        okText: '创建只读快照并发送',
-        cancelText: '取消',
-        content: (
-          <div className="gui-chat-cli-grant-copy">
-            <p>路径文字本身不会被当作授权。确认后，司命才会为这一条消息创建受限的只读快照：</p>
-            <ul>
-              {proposedReadPaths.map((path) => <li key={path}><code>{path}</code></li>)}
-            </ul>
-            <p>OpenCode 只能读取隔离副本，不能访问原路径、父目录或相邻文件；不会获得 Shell 或写文件权限。</p>
-            <p>密钥、凭据、网络路径、符号链接及过大的目录会被后端拒绝；本轮结束后快照自动删除。</p>
-          </div>
-        ),
-        onOk: () => void sendMessage({ ...options, readPaths: proposedReadPaths }),
-      })
-      return
-    }
-    const grantedReadPaths = supportsTransientCreationMcp ? proposedReadPaths : []
     if (!activeProjectId) {
       try {
         await ensureCreationSession()
@@ -2424,7 +2384,6 @@ function GuiAssistantChat() {
           pendingInputClarification.originalInstruction,
           clarificationHistory,
           answer,
-          grantedReadPaths,
         )
       } catch (error) {
         setStreaming(false)
@@ -2456,7 +2415,6 @@ function GuiAssistantChat() {
           outerInstruction,
           [],
           undefined,
-          grantedReadPaths,
         )
       } catch (error) {
         setStreaming(false)
@@ -2472,7 +2430,6 @@ function GuiAssistantChat() {
       await handleSystemAssistantMessage(
         displayText,
         options?.referenceContext,
-        grantedReadPaths,
       )
       return
     }
@@ -2553,8 +2510,6 @@ function GuiAssistantChat() {
           model: selectedModel,
           temperature: 0.3,
           max_tokens: undefined,
-          local_cli_read_permission_grant: grantedReadPaths.length > 0 ? 'read_once' : 'none',
-          local_cli_read_paths: grantedReadPaths,
         }),
         signal: projectAbortController.signal,
       })

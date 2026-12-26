@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..ai.local_cli_adapter import DEFAULT_CLI_MODELS, is_local_cli_provider
 from ..core.model_capacity_catalog import known_model_capacity
 from ..core.provider_model_identity import canonical_model_name
 
@@ -17,8 +16,6 @@ def normalize_model_for_provider(
     provider: str,
     model: str,
 ) -> str:
-    if is_local_cli_provider(provider):
-        return model or DEFAULT_CLI_MODELS.get(provider, f"{provider}-default")
     if provider == "local_llama_cpp":
         return model
     return canonical_model_name(provider, model)

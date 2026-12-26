@@ -4,12 +4,9 @@
   "legacy_router_orm_imports": 0,
   "legacy_router_model_adapter_imports": 0,
   "oversized_modules": {
-    "backend/app/ai/local_cli_adapter.py": 1470,
-    "backend/app/mcp/server.py": 1016,
     "backend/app/prompts/anti_ai_prompts.py": 1921,
     "backend/app/services/cataloging/candidate_store.py": 1346,
     "backend/app/services/cataloging/jsonl.py": 1026,
-    "backend/app/services/cataloging/local_cli_agent.py": 1090,
     "backend/app/services/cataloging/orchestrator.py": 1085,
     "backend/app/services/chapter_revision.py": 1080,
     "backend/app/services/context_orchestrator.py": 2197,
@@ -21,12 +18,9 @@
     "backend/app/services/workspace/tools/novel_creation_v2.py": 1231
   },
   "oversized_functions": {
-    "backend/app/ai/local_cli_prompt.py:prepare_direct_mcp_launch": 160,
     "backend/app/prompts/anti_ai_prompts.py:build_de_ai_style_repair_prompt": 278,
     "backend/app/services/cataloging/candidate_validation.py:validate_candidate_source_character_grounding": 158,
     "backend/app/services/cataloging/jsonl.py:expand_candidate_records": 151,
-    "backend/app/services/cataloging/local_cli_agent.py:_coordinate_cataloging": 158,
-    "backend/app/services/cataloging/local_cli_agent.py:stream_local_cli_cataloging_job": 173,
     "backend/app/services/cataloging/orchestrator.py:_compact_local_runtime_context": 159,
     "backend/app/services/cataloging/orchestrator.py:_extract_run": 382,
     "backend/app/services/cataloging/reconciliation.py:reconcile_successful_run": 184,
@@ -39,7 +33,6 @@
     "backend/app/services/deconstruct/pipeline.py:compact_map_result_for_reduce": 175,
     "backend/app/services/export_service.py:_generate_docx": 155,
     "backend/app/services/export_service.py:_generate_pdf": 152,
-    "backend/app/services/local_cli_agent_worker.py:start_local_cli_agent_worker": 153,
     "backend/app/services/story_granularity.py:inspect_candidate_coverage_items": 302,
     "backend/app/services/workspace/tools/chapter_writer.py:chapter_writer": 183,
     "backend/app/services/workspace/tools/context_governance.py:prepare_task_context": 178,

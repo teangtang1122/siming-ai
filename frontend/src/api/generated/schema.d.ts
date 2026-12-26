@@ -250,66 +250,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/config/cli-integrations/scan": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Scan Local Cli Integrations
-         * @description Discover supported CLIs only after the author clicks Scan.
-         */
-        post: operations["scan_local_cli_integrations_api_v1_config_cli_integrations_scan_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/config/cli-integrations/{provider}/configure": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Configure Local Cli Integration
-         * @description Apply one explicitly authorized CLI integration.
-         */
-        post: operations["configure_local_cli_integration_api_v1_config_cli_integrations__provider__configure_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/config/cli-integrations/{provider}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Restore Local Cli Integration
-         * @description Restore one CLI only from an explicit, conflict-checked snapshot.
-         */
-        post: operations["restore_local_cli_integration_api_v1_config_cli_integrations__provider__restore_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/config/content-root": {
         parameters: {
             query?: never;
@@ -407,6 +347,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/config/mcp-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Connection Snippet
+         * @description Return the standard stdio MCP snippet and ready-to-paste Agent prompt.
+         */
+        get: operations["get_mcp_connection_snippet_api_v1_config_mcp_connection_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/config/models": {
         parameters: {
             query?: never;
@@ -419,7 +379,7 @@ export interface paths {
         put?: never;
         /**
          * Create Or Update Model Config
-         * @description Add or update an API or local CLI config.
+         * @description Add or update an API or local runtime config.
          */
         post: operations["create_or_update_model_config_api_v1_config_models_post"];
         delete?: never;
@@ -5527,12 +5487,12 @@ export interface components {
     schemas: {
         /**
          * APIConfigCreate
-         * @description Schema for creating/updating an API or local CLI model config.
+         * @description Schema for creating/updating an API or local runtime model config.
          */
         APIConfigCreate: {
             /**
              * Api Key
-             * @description API key; not required for local CLI providers
+             * @description API key
              */
             api_key?: string | null;
             /**
@@ -5552,16 +5512,6 @@ export interface components {
              * @description Custom API endpoint
              */
             base_url_override?: string | null;
-            /**
-             * Cli Args
-             * @description Local CLI args as JSON array or shell-like text; may include {prompt} and {model}
-             */
-            cli_args?: string | null;
-            /**
-             * Cli Command
-             * @description Local CLI command
-             */
-            cli_command?: string | null;
             /**
              * Context Safety Margin Tokens
              * @description Reserved context safety margin
@@ -5606,7 +5556,7 @@ export interface components {
             provider: string;
             /**
              * Provider Type
-             * @description api, local_cli, or local_runtime
+             * @description api or local_runtime
              */
             provider_type?: string | null;
         };
@@ -6836,16 +6786,6 @@ export interface components {
              */
             base_url_override?: string | null;
             /**
-             * Cli Args
-             * @description Local CLI args
-             */
-            cli_args?: string | null;
-            /**
-             * Cli Command
-             * @description Local CLI command
-             */
-            cli_command?: string | null;
-            /**
              * Max Output Tokens
              * @description Connection probe output ceiling including reasoning
              */
@@ -7146,14 +7086,6 @@ export interface components {
             client_turn_id: string;
             /** Conversation Id */
             conversation_id?: string | null;
-            /** Local Cli Read Paths */
-            local_cli_read_paths?: string[];
-            /**
-             * Local Cli Read Permission Grant
-             * @default none
-             * @enum {string}
-             */
-            local_cli_read_permission_grant: "none" | "read_once";
             /** Message */
             message: string;
             mobile_provider?: components["schemas"]["MobileProviderEnvelope"] | null;
@@ -7934,16 +7866,6 @@ export interface components {
              * @description Custom API endpoint
              */
             base_url_override?: string | null;
-            /**
-             * Cli Args
-             * @description Local CLI args
-             */
-            cli_args?: string | null;
-            /**
-             * Cli Command
-             * @description Local CLI command
-             */
-            cli_command?: string | null;
             /**
              * Provider
              * @description Provider id
@@ -9845,18 +9767,6 @@ export interface components {
              * @description Typed source-session reference; never used as workspace conversation history
              */
             creation_session_id?: string | null;
-            /**
-             * Local Cli Read Paths
-             * @description Absolute files/directories explicitly confirmed by the user for this turn
-             */
-            local_cli_read_paths?: string[];
-            /**
-             * Local Cli Read Permission Grant
-             * @description One-turn consent to snapshot explicitly named local paths for OpenCode
-             * @default none
-             * @enum {string}
-             */
-            local_cli_read_permission_grant: "none" | "read_once";
             /** Max Tokens */
             max_tokens?: number | null;
             /** Message */
@@ -10573,88 +10483,6 @@ export interface operations {
             };
         };
     };
-    scan_local_cli_integrations_api_v1_config_cli_integrations_scan_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    configure_local_cli_integration_api_v1_config_cli_integrations__provider__configure_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                provider: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    restore_local_cli_integration_api_v1_config_cli_integrations__provider__restore_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                provider: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_content_root_settings_api_v1_config_content_root_get: {
         parameters: {
             query?: never;
@@ -10850,6 +10678,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_connection_snippet_api_v1_config_mcp_connection_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

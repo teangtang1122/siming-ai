@@ -744,8 +744,6 @@ class CreationAgentRequest(BaseModel):
     assistant_message_id: str | None = Field(default=None, max_length=100)
     model_route: Literal["pc", "mobile"] = "pc"
     mobile_provider: MobileProviderEnvelope | None = Field(default=None, repr=False, exclude=True)
-    local_cli_read_permission_grant: Literal["none", "read_once"] = "none"
-    local_cli_read_paths: list[str] = Field(default_factory=list, max_length=8)
     reference_context: ReferenceContext | None = None
 
     @model_validator(mode="after")
@@ -804,8 +802,6 @@ async def creation_agent_turn(
         "conversation_id": payload.conversation_id,
         "assistant_message_id": payload.assistant_message_id,
         "model_route": payload.model_route,
-        "local_cli_read_permission_grant": payload.local_cli_read_permission_grant,
-        "local_cli_read_paths": payload.local_cli_read_paths,
         "reference_context": (
             payload.reference_context.model_dump(mode="json")
             if payload.reference_context is not None
@@ -820,10 +816,6 @@ async def creation_agent_turn(
         model=payload.model,
         conversation_id=payload.conversation_id,
         assistant_message_id=payload.assistant_message_id,
-        local_cli_read_paths=(
-            tuple(payload.local_cli_read_paths)
-            if payload.local_cli_read_permission_grant == "read_once" else ()
-        ),
         reference_context=payload.reference_context,
         request_provider=request_provider,
     )

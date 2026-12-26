@@ -10,8 +10,6 @@ from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta
 from typing import Any
 
-from app.ai.local_cli_adapter import is_local_cli_provider
-from app.ai.local_cli_prompt import supports_direct_mcp
 from app.architecture.tool_categories import (
     TOOL_CATEGORY_CONTROLLER,
     tool_category_controller_schema,
@@ -36,12 +34,6 @@ from app.services.conversation_context.execution_ledger import (
     execution_source_hashes_from_run_steps,
     fold_execution_ledger,
 )
-from app.services.tool_category_state import (
-    bind_tool_category_turn_guard,
-    create_tool_category_state,
-    remove_tool_category_state,
-)
-from app.services.workspace.assistant_direct_mcp_turn import WorkspaceDirectMcpTurn
 from app.services.workspace.assistant_native_turn import WorkspaceNativeTurn
 from app.services.workspace.assistant_public_errors import (
     PublicAssistantFailure,
@@ -139,17 +131,14 @@ class WorkspaceAssistantTurnRunner:
     )
     async def events(self, db: Any) -> AsyncGenerator[str, None]:
         supports_native = self._supports_native_tools()
-        local_cli = is_local_cli_provider(self.selected_provider)
-        direct_mcp = local_cli and supports_direct_mcp(self.selected_provider)
-        if not supports_native and not direct_mcp:
+        if not supports_native:
             error = ConversationContextError(
                 ConversationContextErrorCode.TOOL_CAPABILITY_UNAVAILABLE,
-                "当前模型既不支持原生工具调用，也没有经过验证的进程级 Siming MCP；"
-                "Agent 本轮未启动。",
+                "当前模型不支持原生工具调用；Agent 本轮未启动。",
                 details={
                     "provider": self.selected_provider or None,
                     "model": self.payload.model,
-                    "remediation": "请选择支持原生工具调用或 Siming direct MCP 的模型。",
+                    "remediation": "请选择支持原生工具调用的模型。",
                 },
             )
             public_error = public_context_failure(error)
@@ -161,7 +150,7 @@ class WorkspaceAssistantTurnRunner:
         # budget; an explicit caller max_tokens remains authoritative.
         payload = (
             self.payload.model_copy(update={"max_tokens": _NATIVE_ORCHESTRATION_MAX_OUTPUT_TOKENS})
-            if supports_native and self.payload.max_tokens is None
+            if self.payload.max_tokens is None
             else self.payload
         )
         state = WorkspaceAssistantTurnState(
@@ -169,9 +158,7 @@ class WorkspaceAssistantTurnRunner:
             project_id=self.project_id,
             payload=payload,
             selected_provider=self.selected_provider,
-            supports_function_calling=supports_native,
-            local_cli_selected=local_cli,
-            local_cli_mcp_enabled=direct_mcp,
+            supports_function_calling=True,
             encode_event=self.encode_event,
             execute_action=self.execute_action,
             prepare_context=self.prepare_context,
@@ -236,9 +223,6 @@ class WorkspaceAssistantTurnRunner:
             self._persist_failure(state, public_error, phase="server_error")
             yield state.event({"type": "error", **public_error.to_dict()})
             yield state.event("[DONE]")
-        finally:
-            if state.tool_category_state_file:
-                remove_tool_category_state(state.tool_category_state_file)
 
     def _supports_native_tools(self) -> bool:
         try:
@@ -380,24 +364,11 @@ class WorkspaceAssistantTurnRunner:
         state.project = get_project_or_404(state.db, state.project_id)
         state.project_folder = str(ensure_project_folder(state.db, state.project))
         commit_session(state.db)
-        state.local_cli_extra_body = dict(
-            self.gateway.local_cli_extra_body(payload.model, cwd=state.project_folder) or {}
+        state.extra_body = (
+            {"moshu_operation_id": state.assistant_run.operation_id}
+            if state.assistant_run.operation_id
+            else {}
         )
-        if state.local_cli_mcp_enabled:
-            state.tool_category_state_file = create_tool_category_state()
-            bind_tool_category_turn_guard(
-                state.tool_category_state_file,
-                {
-                    "kind": "workspace",
-                    "project_id": state.project_id,
-                    "conversation_id": str(state.conversation.id),
-                    "run_id": str(state.assistant_run.id),
-                },
-            )
-        if state.local_cli_selected:
-            self._configure_local_cli(state)
-        if state.assistant_run.operation_id:
-            state.local_cli_extra_body["moshu_operation_id"] = state.assistant_run.operation_id
         state.selected_text = (
             payload.selected_text
             if payload.selected_text and payload.selected_text.strip()
@@ -418,18 +389,11 @@ class WorkspaceAssistantTurnRunner:
             if draft is None or str(draft.status or "") != "pending":
                 raise ValidationError("当前编辑器章节草稿已保存、丢弃或失效，请刷新后重试")
         state.authorized_tool_names = set(select_workspace_tool_names())
-        if state.local_cli_mcp_enabled:
-            state.authorized_tool_names = {
-                tool.name
-                for tool in self.registry.list_for_workspace_direct_mcp()
-            }
         state.workspace_tool_name_set = {TOOL_CATEGORY_CONTROLLER}
         state.workspace_tool_schemas = [tool_category_controller_schema(state.authorized_tool_names)]
         state.base_system_prompt = build_system_prompt(
             get_workspace_pack(), outline_batch_count=payload.outline_batch_count
         )
-        if state.local_cli_mcp_enabled:
-            state.base_system_prompt += "\n\n" + self._direct_mcp_contract()
         state.all_write_tool_names = {
             name
             for name in state.authorized_tool_names
@@ -439,7 +403,7 @@ class WorkspaceAssistantTurnRunner:
                 or definition.tool_type in {"write", "scheduler"}
             )
         }
-        events = [
+        return [
             state.event(
                 {
                     "type": "status",
@@ -448,68 +412,12 @@ class WorkspaceAssistantTurnRunner:
                 }
             )
         ]
-        if not state.supports_function_calling:
-            events.append(
-                state.event(
-                    {
-                        "type": "status",
-                        "message": (
-                            "正在启动本机 CLI 和当前作品范围的临时 Siming MCP，等待模型调用工具。"
-                        ),
-                        "tool": "local_cli_mcp_mode",
-                    }
-                )
-            )
-        return events
-
-    def _configure_local_cli(self, state: WorkspaceAssistantTurnState) -> None:
-        payload = state.payload
-        read_granted = (
-            state.selected_provider == "opencode_cli"
-            and payload.local_cli_read_permission_grant == "read_once"
-            and bool(payload.local_cli_read_paths)
-        )
-        state.local_cli_extra_body.update(
-            {
-                "local_cli_mcp_authorized": state.local_cli_mcp_enabled,
-                "local_cli_allow_mcp": state.local_cli_mcp_enabled,
-                "local_cli_read_permission_granted": read_granted,
-                "local_cli_read_paths": list(payload.local_cli_read_paths) if read_granted else [],
-                "local_cli_isolated": True,
-                "local_cli_mcp_permission_pack": "project_management",
-                "local_cli_mcp_project_id": state.project_id,
-                "local_cli_mcp_tool_category_state_file": state.tool_category_state_file,
-                "local_cli_terminal_draft_project_id": state.project_id
-                if state.local_cli_mcp_enabled
-                else "",
-                "local_cli_terminal_draft_run_id": str(state.assistant_run.id)
-                if state.local_cli_mcp_enabled
-                else "",
-                "local_cli_terminal_draft_iteration": 0,
-            }
-        )
-        if state.local_cli_mcp_enabled:
-            state.local_cli_extra_body["local_cli_retry_attempts"] = 1
-
-    @staticmethod
-    def _direct_mcp_contract() -> str:
-        return (
-            "当前进程配置了仅限本轮、仅限当前作品的 Siming MCP 服务器 siming_turn。"
-            "项目数据的读取和修改必须直接调用该服务器中的工具；"
-            "不要输出工具 JSON，不要启动另一个 CLI，不要修改任何全局 MCP 配置。"
-            "请依据用户最新消息和真实项目数据自行判断任务、选择目标与工具。"
-            "若决定生成章节正文，必须先取得真实章级大纲 ID，再读取写作上下文并保存一份未入库草稿；"
-            "若当前消息要求修改 active_chapter_draft，"
-            "必须将其真实 ID 作为 source_draft_id 建立上下文并原地更新；"
-            "草稿生成或修改成功后立即结束，不得继续执行角色、关系、世界观或建档写入。"
-        )
 
     async def _run_iterations(
         self,
         state: WorkspaceAssistantTurnState,
     ) -> AsyncGenerator[str, None]:
         native = WorkspaceNativeTurn(state, self.gateway, self.registry)
-        direct = WorkspaceDirectMcpTurn(state, self.gateway)
         iteration = 1
         while iteration <= 32:
             state.loop_action = "next"
@@ -536,17 +444,13 @@ class WorkspaceAssistantTurnRunner:
                 raise
             for event in context_events:
                 yield state.event(event)
-            if state.supports_function_calling:
-                async for event in native.run(
-                    messages=messages,
-                    iteration=iteration,
-                    tool_schemas=schemas,
-                    tool_choice=tool_choice,
-                ):
-                    yield event
-            else:
-                async for event in direct.run(messages=messages, iteration=iteration):
-                    yield event
+            async for event in native.run(
+                messages=messages,
+                iteration=iteration,
+                tool_schemas=schemas,
+                tool_choice=tool_choice,
+            ):
+                yield event
             if state.loop_action == "synthesize":
                 async for event in self._run_final_synthesis(
                     state,
@@ -616,7 +520,7 @@ class WorkspaceAssistantTurnRunner:
                     retry=1,
                     resume=2,
                     on_resume=on_resume,
-                    extra_body=state.local_cli_extra_body,
+                    extra_body=state.extra_body,
                 )
                 async for chunk in stream:
                     text = str(chunk or "")
@@ -732,14 +636,6 @@ class WorkspaceAssistantTurnRunner:
         async def emit_context_event(event: str, payload: dict[str, Any]) -> None:
             event_buffer.append({"type": event, **payload})
 
-        native = state.supports_function_calling
-        # ``current_tools`` is the budget/audit schema set, not an instruction
-        # to render native tool calls.  Direct-MCP providers load these exact
-        # schemas inside the isolated CLI process, so omitting them here would
-        # undercount the real request while leaving its binding hash empty.
-        # The direct gateway still receives messages only (see
-        # WorkspaceDirectMcpTurn); schemas are neither textualized nor passed
-        # as native ``tools``.
         actual_tools = [] if final_synthesis else tool_schemas
         result_reserve = max_model_visible_result_tokens_for_open_tool_schemas(
             actual_tools, resolve_tool=self.registry.get
@@ -753,7 +649,7 @@ class WorkspaceAssistantTurnRunner:
             current_user_message=context_input.current_user_message,
             model=state.payload.model,
             task_type="assistant",
-            protocol="native" if native else "direct_mcp",
+            protocol="native",
             system_prompt=system_prompt,
             current_tools=tuple(actual_tools),
             reload_turns=reload_turns,
@@ -763,14 +659,11 @@ class WorkspaceAssistantTurnRunner:
             execution_source_hashes=source_hashes,
             provider_wrapper=self._provider_wrapper(
                 state,
-                native,
                 final_synthesis=final_synthesis,
             ),
             provider_protocol_state={
-                "tool_choice": tool_choice if native else None,
-                "direct_mcp": state.local_cli_mcp_enabled,
-                "tool_transport": "native" if native else "process_mcp",
-                "mcp_server": None if native else "siming_turn",
+                "tool_choice": tool_choice,
+                "tool_transport": "native",
             },
             extra_runtime_instruction=extra_runtime_instruction,
             output_reserve_tokens=state.payload.max_tokens,
@@ -779,8 +672,7 @@ class WorkspaceAssistantTurnRunner:
                 0 if final_synthesis else max_native_tool_transaction_wrapper_tokens()
             ),
             model_capability=ModelToolCapability(
-                supports_native_tool_calling=native,
-                direct_mcp_validated=not native and state.local_cli_mcp_enabled,
+                supports_native_tool_calling=True,
             ),
             event_sink=emit_context_event,
         )
@@ -796,7 +688,6 @@ class WorkspaceAssistantTurnRunner:
     @staticmethod
     def _provider_wrapper(
         state: WorkspaceAssistantTurnState,
-        native: bool,
         *,
         final_synthesis: bool = False,
     ) -> dict[str, Any]:
@@ -807,12 +698,10 @@ class WorkspaceAssistantTurnRunner:
             else 0.3,
             "max_tokens": state.payload.max_tokens,
             "timeout": _TIMEOUT_SECONDS,
-            "retry": 1 if native else (0 if state.local_cli_mcp_enabled else 1),
-            "resume": (
-                2 if final_synthesis else 8 if native else (0 if state.local_cli_mcp_enabled else 8)
-            ),
-            "tool_transport": "none" if final_synthesis else "native" if native else "process_mcp",
-            "extra_body": state.local_cli_extra_body or {},
+            "retry": 1,
+            "resume": 2 if final_synthesis else 8,
+            "tool_transport": "none" if final_synthesis else "native",
+            "extra_body": state.extra_body or {},
         }
 
     @staticmethod

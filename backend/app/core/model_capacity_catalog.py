@@ -173,12 +173,7 @@ _CAPACITIES: dict[tuple[str, str], KnownModelCapacity] = {
     },
 }
 
-_PROVIDER_MODEL_FAMILY = {
-    # These CLIs expose an exact upstream model ID when the author selects one.
-    # Sentinel IDs such as ``codex-cli`` or ``claude-code`` are not mapped.
-    "codex_cli": "openai",
-    "claude_cli": "anthropic",
-}
+_PROVIDER_MODEL_FAMILY: dict[str, str] = {}
 
 _OFFICIAL_API_HOSTS: dict[str, frozenset[str]] = {
     "openai": frozenset({"api.openai.com"}),

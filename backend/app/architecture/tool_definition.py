@@ -40,8 +40,6 @@ class ToolDef:
     expose_to_scheduler: bool = True
     expose_to_mcp: bool = True
     mcp_permission_pack: str = ""
-    direct_mcp_project_scoped: bool = False
-    direct_mcp_transactional: bool = False
     model_result_contract: ModelResultContract = DEFAULT_MODEL_RESULT_CONTRACT
 
     def bind(self, resolve_handler: Callable[[str], ToolHandler]) -> ToolDef:

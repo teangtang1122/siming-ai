@@ -40,8 +40,8 @@ MODULES = (
     ),
     ModuleDescriptor(
         "model_runtime",
-        "Model selection, readiness, API adapters, and local CLI execution.",
-        ("api_configs", "llm_gateway", "local_cli", "local_models"),
+        "Model selection, readiness, API adapters, and local runtime execution.",
+        ("api_configs", "llm_gateway", "local_models"),
     ),
     ModuleDescriptor(
         "context",

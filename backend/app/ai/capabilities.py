@@ -30,31 +30,12 @@ class ProviderCapabilities:
     supports_streaming_tools: bool = True
 
 
-_NO_NATIVE_TOOLS = ProviderCapabilities(
-    supports_tools=False,
-    supports_streaming_tools=False,
-)
-
-
 PROVIDER_CAPABILITIES: dict[str, ProviderCapabilities] = {
     "openai": ProviderCapabilities(),
     "qwen": ProviderCapabilities(),
     "anthropic": ProviderCapabilities(),
     "deepseek": ProviderCapabilities(),
     "gemini": ProviderCapabilities(),
-    # Agent CLIs do not emit OpenAI tool-call envelopes. Authorized workflows
-    # attach Siming as a native MCP server inside the CLI process instead.
-    "claude_cli": _NO_NATIVE_TOOLS,
-    "codex_cli": _NO_NATIVE_TOOLS,
-    "opencode_cli": _NO_NATIVE_TOOLS,
-    "mimocode_cli": _NO_NATIVE_TOOLS,
-    "cursor_cli": _NO_NATIVE_TOOLS,
-    "kilocode_cli": _NO_NATIVE_TOOLS,
-    "qwen_code_cli": _NO_NATIVE_TOOLS,
-    "hermes_cli": _NO_NATIVE_TOOLS,
-    "openclaw_cli": _NO_NATIVE_TOOLS,
-    "dsh_cli": _NO_NATIVE_TOOLS,
-    "custom_cli": _NO_NATIVE_TOOLS,
     # The managed llama.cpp server exposes OpenAI-compatible tool calls.  Do not
     # infer a model's capability from the fact that it runs locally: pass the
     # caller's tools through and let the selected model/template answer.  Agent

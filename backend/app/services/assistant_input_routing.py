@@ -204,15 +204,6 @@ async def classify_assistant_data_input(
         },
     }
     try:
-        extra_body = LLMGateway.local_cli_extra_body(
-            model,
-            base={
-                "moshu_task_type": "planning",
-                "local_cli_isolated": True,
-                "local_cli_allow_mcp": False,
-                "local_cli_timeout_seconds": 180,
-            },
-        )
         result = await LLMGateway.chat_completion(
             messages=[
                 {"role": "system", "content": _routing_system_prompt()},
@@ -223,7 +214,7 @@ async def classify_assistant_data_input(
             max_tokens=700,
             timeout=180,
             retry=1,
-            extra_body=extra_body,
+            extra_body={"moshu_task_type": "planning"},
         )
         parsed = parse_json_object(str(result.get("content") or ""))
         decision = _normalize_decision(

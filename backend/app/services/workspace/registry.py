@@ -46,9 +46,6 @@ from ...modules.creation.interfaces.tool_definitions import (
 from ...modules.integrations.interfaces.tool_definitions import (
     TOOL_DEFINITIONS as INTEGRATIONS_TOOL_DEFINITIONS,
 )
-from ...modules.model_runtime.interfaces.tool_definitions import (
-    TOOL_DEFINITIONS as MODEL_RUNTIME_TOOL_DEFINITIONS,
-)
 from ...modules.operations.interfaces.tool_definitions import (
     TOOL_DEFINITIONS as OPERATIONS_TOOL_DEFINITIONS,
 )
@@ -602,17 +599,6 @@ class ToolRegistry(ToolSpecRegistryMixin):
                 result.append(td)
         return result
 
-    def list_for_workspace_direct_mcp(self) -> list[ToolDef]:
-        """Return the transaction-safe subset for one managed workspace turn."""
-
-        return [
-            definition
-            for definition in self.list_for_mcp(permission_pack="project_management")
-            if definition.direct_mcp_project_scoped
-            and definition.direct_mcp_transactional
-            and definition.agent_category in PROJECT_TOOL_CATEGORIES
-        ]
-
     def list_for_frontend(self) -> list[dict]:
         """Return tool metadata dicts for frontend display."""
         result = []
@@ -752,8 +738,6 @@ _TOOL_REGISTRATION_ORDER = (
     "append_draft_chunk",
     "mark_draft_ready",
     "finish_agent_run",
-    "start_local_cli_agent_run",
-    "wait_local_cli_agent_run",
     "prepare_external_writing_context",
     "save_external_chapter_draft",
     "save_external_outline_draft",
@@ -841,7 +825,6 @@ def _register_all() -> None:
         *CONTINUITY_TOOL_DEFINITIONS,
         *CREATION_TOOL_DEFINITIONS,
         *INTEGRATIONS_TOOL_DEFINITIONS,
-        *MODEL_RUNTIME_TOOL_DEFINITIONS,
         *OPERATIONS_TOOL_DEFINITIONS,
         *STORY_TOOL_DEFINITIONS,
     ]

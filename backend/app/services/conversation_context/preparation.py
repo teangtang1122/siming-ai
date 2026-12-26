@@ -270,7 +270,6 @@ async def _prepare(request: _PreparationRequest) -> PreparedConversationContext:
     )
     capability = request.model_capability or ModelToolCapability(
         supports_native_tool_calling=bool(request.current_tools),
-        direct_mcp_validated=request.protocol == "direct_mcp",
     )
     completion = request.checkpoint_completion or _default_checkpoint_completion()
     trigger = "within_capacity"

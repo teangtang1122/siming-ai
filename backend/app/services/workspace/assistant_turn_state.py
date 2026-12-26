@@ -33,8 +33,6 @@ class WorkspaceAssistantTurnState:
     payload: Any
     selected_provider: str
     supports_function_calling: bool
-    local_cli_selected: bool
-    local_cli_mcp_enabled: bool
     encode_event: SseEncoder
     execute_action: WorkspaceActionExecutor
     prepare_context: ContextPreparer
@@ -46,8 +44,7 @@ class WorkspaceAssistantTurnState:
     workspace: Any = None
     project: Any = None
     project_folder: str = ""
-    local_cli_extra_body: dict[str, Any] = field(default_factory=dict)
-    tool_category_state_file: str = ""
+    extra_body: dict[str, Any] = field(default_factory=dict)
     reference_context_record: dict[str, Any] | None = None
     reference_context_audit: dict[str, Any] | None = None
     selected_text: str | None = None

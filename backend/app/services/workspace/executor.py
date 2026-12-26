@@ -97,7 +97,7 @@ async def execute_workspace_action(
         # agents must receive every selected context page before writing.
         if internal_generator:
             args["execution_route"] = "internal_api"
-        elif args.get("execution_route") != "local_cli_agent":
+        else:
             args["execution_route"] = "external_mcp"
     elif tool == "submit_context_evidence":
         args["_internal_generator_caller"] = internal_generator

@@ -33,7 +33,6 @@ from app.core.exceptions import (
     LLMIncompleteResponseError,
     LLMOutputLimitError,
     LLMToolArgumentsError,
-    NotFoundError,
 )
 from app.core.provider_errors import provider_http_status, provider_protocol_rejected
 from app.modules.context.interfaces.runtime import active_context_manifest
@@ -68,13 +67,6 @@ from app.modules.model_runtime.infrastructure.stream_resume import (
 from app.modules.operations.interfaces.trace_observer import observed
 
 from .connection_recovery import call_with_connection_recovery, stream_with_connection_recovery
-from .local_cli import (
-    LOCAL_CLI_TIMEOUT_GRACE_SECONDS,
-    CLIPermissionRequiredError,
-    LocalCLIAdapter,
-    detect_cli_quota_error,
-    is_local_cli_provider,
-)
 from .request_continuation import (
     attach_request_continuation,
     prepare_request_continuation,
@@ -87,17 +79,6 @@ ADAPTER_MAP: dict[str, type[BaseAdapter]] = {
     "deepseek": DeepSeekAdapter,
     "qwen": QwenAdapter,
     "gemini": GeminiAdapter,
-    "claude_cli": LocalCLIAdapter,
-    "codex_cli": LocalCLIAdapter,
-    "opencode_cli": LocalCLIAdapter,
-    "mimocode_cli": LocalCLIAdapter,
-    "cursor_cli": LocalCLIAdapter,
-    "kilocode_cli": LocalCLIAdapter,
-    "qwen_code_cli": LocalCLIAdapter,
-    "hermes_cli": LocalCLIAdapter,
-    "openclaw_cli": LocalCLIAdapter,
-    "dsh_cli": LocalCLIAdapter,
-    "custom_cli": LocalCLIAdapter,
     "local_llama_cpp": LocalRuntimeAdapter,
 }
 
@@ -220,7 +201,7 @@ def _is_non_retryable(error: BaseException) -> bool:
         return True
     if isinstance(error, LLMIncompleteResponseError):
         return True
-    if isinstance(error, (CLIPermissionRequiredError, _ResumeProtocolRejected,
+    if isinstance(error, (_ResumeProtocolRejected,
                           _ToolResponseProtocolError, LLMToolArgumentsError)):
         return True
     text = str(error)
@@ -232,7 +213,6 @@ def _is_non_retryable(error: BaseException) -> bool:
     return (
         _is_auth_error(error)
         or provider_protocol_rejected(error)
-        or bool(detect_cli_quota_error(text))
         or "未找到" in text
         or "不支持的模型提供商" in text
     )
@@ -376,29 +356,6 @@ class LLMGateway:
         caps = provider_capabilities(provider)
         return caps.supports_tools and caps.supports_streaming_tools
 
-    @classmethod
-    def local_cli_extra_body(
-        cls,
-        model: str | None = None,
-        *,
-        cwd: str | None = None,
-        attachments: list[str] | None = None,
-        base: dict | None = None,
-    ) -> dict | None:
-        """Attach local filesystem runtime context only for local CLI models."""
-        try:
-            provider = cls.provider_for_model(model)
-        except NotFoundError:
-            return base
-        if not is_local_cli_provider(provider):
-            return base
-        payload = dict(base or {})
-        if cwd:
-            payload["local_cli_cwd"] = cwd
-        if attachments:
-            payload["local_cli_attachments"] = attachments
-        return payload
-
     @staticmethod
     def _load_config(provider: str):
         return get_model_runtime().provider_config(provider)
@@ -431,32 +388,6 @@ class LLMGateway:
                 await asyncio.sleep(min(8, attempt * 1.5))
 
         raise last_error or LLMError("请求失败，已达到最大重试次数")
-
-    @staticmethod
-    def _local_cli_timeout_body(
-        adapter_cls: type[BaseAdapter],
-        extra_body: dict | None,
-        timeout_seconds: int | None,
-    ) -> tuple[dict | None, int | None]:
-        if adapter_cls is not LocalCLIAdapter:
-            return extra_body, timeout_seconds
-        body = dict(extra_body or {})
-        body.setdefault("local_cli_timeout_seconds", timeout_seconds)
-        try:
-            from app.modules.operations.interfaces.runtime import current_operation_id
-
-            operation_id = current_operation_id()
-            if operation_id:
-                body.setdefault("moshu_operation_id", operation_id)
-        except Exception:
-            pass
-        raw_grace_seconds = body.pop("local_cli_timeout_grace_seconds", None)
-        try:
-            grace_seconds = int(raw_grace_seconds)
-        except (TypeError, ValueError):
-            grace_seconds = LOCAL_CLI_TIMEOUT_GRACE_SECONDS
-        grace_seconds = max(0, min(grace_seconds, LOCAL_CLI_TIMEOUT_GRACE_SECONDS))
-        return body, timeout_seconds + grace_seconds if timeout_seconds is not None else None
 
     @staticmethod
     def _timeout_value(timeout: int | None) -> int | None:
@@ -500,9 +431,7 @@ class LLMGateway:
         adapter_cls = cls._get_adapter(provider)
         adapter = adapter_cls(
             api_key=config.api_key,
-            base_url=config.provider if adapter_cls is LocalCLIAdapter else config.base_url,
-            cli_command=getattr(config, "cli_command", None),
-            cli_args=getattr(config, "cli_args", None),
+            base_url=config.base_url,
             api_protocol=getattr(config, "api_protocol", None) or "chat_completions",
         )
         extra_body = _configured_adapter_body(
@@ -514,11 +443,7 @@ class LLMGateway:
             api_protocol="responses" if adapter.api_protocol == "responses" else "chat_completions",
         )
         timeout_seconds = cls._timeout_value(timeout)
-        call_extra_body, wait_timeout_seconds = cls._local_cli_timeout_body(
-            adapter_cls,
-            extra_body,
-            timeout_seconds,
-        )
+        call_extra_body, wait_timeout_seconds = extra_body, timeout_seconds
         attempts = normalize_retry_count(retry)
 
         messages, call_extra_body, continuation = prepare_request_continuation(
@@ -588,20 +513,14 @@ class LLMGateway:
         adapter_cls = cls._get_adapter(provider)
         adapter = adapter_cls(
             api_key=config.api_key,
-            base_url=config.provider if adapter_cls is LocalCLIAdapter else config.base_url,
-            cli_command=getattr(config, "cli_command", None),
-            cli_args=getattr(config, "cli_args", None),
+            base_url=config.base_url,
             api_protocol=getattr(config, "api_protocol", None) or "chat_completions",
         )
         extra_body = _configured_adapter_body(
             extra_body, config, model_name, provider, adapter,
         )
         timeout_seconds = cls._timeout_value(timeout)
-        call_extra_body, wait_timeout_seconds = cls._local_cli_timeout_body(
-            adapter_cls,
-            extra_body,
-            timeout_seconds,
-        )
+        call_extra_body, wait_timeout_seconds = extra_body, timeout_seconds
         attempts = normalize_retry_count(retry)
         raw_retries_remaining = attempts - 1
         resumes_remaining = _normalize_stream_resumes(resume)
@@ -721,9 +640,7 @@ class LLMGateway:
         adapter_cls = cls._get_adapter(provider)
         adapter = adapter_cls(
             api_key=config.api_key,
-            base_url=config.provider if adapter_cls is LocalCLIAdapter else config.base_url,
-            cli_command=getattr(config, "cli_command", None),
-            cli_args=getattr(config, "cli_args", None),
+            base_url=config.base_url,
             api_protocol=getattr(config, "api_protocol", None) or "chat_completions",
         )
         extra_body = _configured_adapter_body(
@@ -735,11 +652,7 @@ class LLMGateway:
             api_protocol="responses" if adapter.api_protocol == "responses" else "chat_completions",
         )
         timeout_seconds = cls._timeout_value(timeout)
-        call_extra_body, wait_timeout_seconds = cls._local_cli_timeout_body(
-            adapter_cls,
-            extra_body,
-            timeout_seconds,
-        )
+        call_extra_body, wait_timeout_seconds = extra_body, timeout_seconds
         attempts = normalize_retry_count(retry)
         messages, call_extra_body, continuation = prepare_request_continuation(
             messages, call_extra_body, adapter, provider, model_name,

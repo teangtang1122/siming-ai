@@ -145,8 +145,6 @@ class ToolSpec(Generic[InputT, OutputT]):
     writes_project_data: bool = False
     ends_agent_turn: bool = False
     mcp_permission_pack: str = ""
-    direct_mcp_project_scoped: bool = False
-    direct_mcp_transactional: bool = False
     input_schema_override: dict[str, Any] | None = None
     input_validation_schema_override: dict[str, Any] | None = None
     model_result_contract: ModelResultContract = DEFAULT_MODEL_RESULT_CONTRACT
@@ -204,8 +202,6 @@ class ToolSpec(Generic[InputT, OutputT]):
             "expose_to_scheduler": self.expose_to_scheduler,
             "expose_to_mcp": self.expose_to_mcp,
             "mcp_permission_pack": self.mcp_permission_pack,
-            "direct_mcp_project_scoped": self.direct_mcp_project_scoped,
-            "direct_mcp_transactional": self.direct_mcp_transactional,
             "requires_confirmation": self.requires_confirmation,
             "estimated_cost": self.estimated_cost,
             "idempotent": self.idempotent,
@@ -239,8 +235,6 @@ def project_typed_tool_spec(
         writes_project_data=source.writes_project_data,
         ends_agent_turn=source.ends_agent_turn,
         mcp_permission_pack=source.mcp_permission_pack,
-        direct_mcp_project_scoped=source.direct_mcp_project_scoped,
-        direct_mcp_transactional=source.direct_mcp_transactional,
         model_result_contract=source.model_result_contract,
     )
 

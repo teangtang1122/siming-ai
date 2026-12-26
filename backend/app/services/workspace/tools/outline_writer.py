@@ -231,16 +231,12 @@ async def outline_writer(
         task_context=render_generation_context(manifest), batch_count=batch_count
     )
     max_tokens = max(1, int(manifest.output_reserve_tokens or 1))
-    gateway_extra = LLMGateway.local_cli_extra_body(
-        model,
-        base={
-            "moshu_task_type": "planning",
-            "moshu_project_id": project_id,
-            "moshu_context_manifest_id": manifest.id,
-            "moshu_context_manifest_rendered": True,
-            "local_cli_isolated": True,
-        },
-    )
+    gateway_extra = {
+        "moshu_task_type": "planning",
+        "moshu_project_id": project_id,
+        "moshu_context_manifest_id": manifest.id,
+        "moshu_context_manifest_rendered": True,
+    }
     if LLMGateway.provider_for_model(model) == "local_llama_cpp":
         gateway_extra = {**(gateway_extra or {}), **deepcopy(OUTLINE_GENERATION_LOCAL_EXTRA_BODY)}
     commit_session(db)

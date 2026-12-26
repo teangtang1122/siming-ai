@@ -112,23 +112,13 @@ if (-not (Test-Path $exePath)) {
 $exeSize = (Get-Item $exePath).Length / 1MB
 Write-Host "  Siming.exe found: $([math]::Round($exeSize, 1)) MB" -ForegroundColor Green
 
-# Step 3: Check source-only MCP troubleshooting script
-Write-Host "[3/6] Checking automatic MCP configuration fallback..." -ForegroundColor Yellow
-$setupScript = Join-Path $projectRoot "scripts\setup-external-agent-mcp.ps1"
-if (Test-Path $setupScript) {
-    Write-Host "  Source troubleshooting script found: $setupScript" -ForegroundColor Green
-    
-    # Run dry-run to verify it works
-    Write-Host "  Running dry-run..." -ForegroundColor Yellow
-    $dryRunOutput = & powershell -NoProfile -File $setupScript -DryRun 2>&1
-    if ($dryRunOutput -match "permission-pack auto") {
-        Write-Host "  Dry-run contains '--permission-pack auto'" -ForegroundColor Green
-    } else {
-        Write-Host "  WARNING: Dry-run output missing '--permission-pack auto'" -ForegroundColor Yellow
-        Write-Host "  Output: $dryRunOutput" -ForegroundColor Gray
-    }
+# Step 3: Check source MCP server entrypoint
+Write-Host "[3/6] Checking MCP server entrypoint..." -ForegroundColor Yellow
+$mcpScript = Join-Path $projectRoot "scripts\moshu-mcp-server.py"
+if (Test-Path $mcpScript) {
+    Write-Host "  MCP server entrypoint found: $mcpScript" -ForegroundColor Green
 } else {
-    Write-Host "  WARNING: Source troubleshooting script not found" -ForegroundColor Yellow
+    Write-Host "  WARNING: MCP server entrypoint not found" -ForegroundColor Yellow
 }
 
 # Step 4: Start Siming.exe

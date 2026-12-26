@@ -17,7 +17,6 @@ from app.modules.operations.application.trace_capture import record_business_eve
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
-from ...ai.local_cli_adapter import is_local_cli_provider
 from ...architecture.uow import commit_session, session_commits_deferred
 from ...database.models import (
     CatalogingChapterRun,
@@ -34,10 +33,6 @@ from ...database.write_coordination import (
 from .constants import JOB_RUNNING_STATUSES
 from .context import ordered_chapters
 from .job_control import cancel_job, refresh_job_progress
-from .local_cli_agent import (
-    cancel_local_cli_cataloging_worker,
-    ensure_local_cli_cataloging_worker,
-)
 from .model_selection import cataloging_model_selection
 from .orchestrator import create_cataloging_job, stream_cataloging_job
 from .projection import job_to_dict
@@ -111,10 +106,6 @@ def cancel_cataloging_runtime(job_ids: list[str], *, terminal: bool = True) -> N
                 loop.call_soon_threadsafe(task.cancel)
             else:
                 task.cancel()
-        try:
-            cancel_local_cli_cataloging_worker(job_id, terminal=terminal)
-        except Exception:
-            logger.exception("Failed to cancel cataloging runtime %s", job_id)
 
 
 def cancel_superseded_chapter_cataloging_jobs(
@@ -444,9 +435,7 @@ def create_and_queue_cataloging_job(
         ).strip().lower()
         selection_source = str(selection.source or "default").strip()
     if not backend:
-        backend = (
-            "local_cli_agent" if is_local_cli_provider(provider) else "internal_llm"
-        )
+        backend = "internal_llm"
 
     queued_chapter_ids = [chapter.id for chapter in missing_chapters]
     cancelled = (
@@ -531,11 +520,6 @@ async def run_cataloging_job(job_id: str) -> None:
         job = db.query(CatalogingJob).filter(CatalogingJob.id == job_id).first()
         inactive = _TERMINAL_JOB_STATUSES | {"paused", "paused_on_failure", "waiting_confirmation"}
         if not job or job.status in inactive:
-            return
-        if job.execution_backend == "local_cli_agent":
-            record_business_event({"type": "coverage", "boundary": "external_cli_worker",
-                "missing_reason": "external_process_requests_not_visible"})
-            ensure_local_cli_cataloging_worker(db, job, provider=job.provider)
             return
         if job.execution_backend == "external_agent":
             return

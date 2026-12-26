@@ -757,7 +757,7 @@ async def _complete_reply(
     if reply_error:
         await _reject_reply(state, bindings, reply_error)
         state.final_reply = ""
-    if not state.final_reply and state.tool_results and state.tool_mode != "direct_mcp":
+    if not state.final_reply and state.tool_results:
         await _summarize_reply(state, bindings)
     if not state.final_reply:
         state.reply_status = "receipt_only"
@@ -938,7 +938,6 @@ async def finish_creation_turn(
         "messages": turn_messages,
         "progress_events": state.progress_events,
         "prompt_metrics": state.prompt_metrics,
-        "direct_mcp_calls": state.direct_mcp_calls,
         "reference_context": state.reference_context,
         "execution_receipts": [
             receipt.to_dict()

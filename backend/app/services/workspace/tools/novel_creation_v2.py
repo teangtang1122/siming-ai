@@ -397,16 +397,11 @@ async def _generate_compact_concepts(
             model=model,
             temperature=CREATION_MODEL_REQUEST["concept_temperature"],
             max_tokens=CREATION_MODEL_REQUEST["concept_max_output_tokens"],
-            extra_body=LLMGateway.local_cli_extra_body(
-                model,
-                cwd=str(content_root()),
-                base={
-                    "moshu_task_type": "planning",
-                    "moshu_storage_target": "session_draft",
-                    "local_cli_retry_attempts": 1,
-                    "moshu_context_manifest_rendered": True,
-                },
-            ),
+            extra_body={
+                "moshu_task_type": "planning",
+                "moshu_storage_target": "session_draft",
+                "moshu_context_manifest_rendered": True,
+            },
         )
     _raise_if_task_cancelled()
     try:
@@ -433,15 +428,10 @@ async def _generate_compact_concepts(
                 model=model,
                 contract=COMPACT_CONCEPT_REPAIR_CONTRACT,
                 max_tokens=CREATION_MODEL_REQUEST["concept_max_output_tokens"],
-                extra_body=LLMGateway.local_cli_extra_body(
-                    model,
-                    cwd=str(content_root()),
-                    base={
-                        "moshu_task_type": "planning",
-                        "moshu_storage_target": "session_draft",
-                        "local_cli_retry_attempts": 1,
-                    },
-                ),
+                extra_body={
+                    "moshu_task_type": "planning",
+                    "moshu_storage_target": "session_draft",
+                },
             )
             if not isinstance(repaired, dict):
                 raise ValueError("结构修复没有返回 JSON 对象")
@@ -512,16 +502,11 @@ async def _enhance_with_model(
             model=model,
             temperature=CREATION_MODEL_REQUEST["stage_temperature"],
             max_tokens=max_output_tokens,
-            extra_body=LLMGateway.local_cli_extra_body(
-                model,
-                cwd=str(content_root()),
-                base={
-                    "moshu_task_type": "planning",
-                    "moshu_storage_target": "session_draft",
-                    "local_cli_retry_attempts": 1,
-                    "moshu_context_manifest_rendered": True,
-                },
-            ),
+            extra_body={
+                "moshu_task_type": "planning",
+                "moshu_storage_target": "session_draft",
+                "moshu_context_manifest_rendered": True,
+            },
         )
     _raise_if_task_cancelled()
     try:
@@ -555,15 +540,10 @@ async def _enhance_with_model(
                 model=model,
                 contract=stage_contract,
                 max_tokens=max_output_tokens,
-                extra_body=LLMGateway.local_cli_extra_body(
-                    model,
-                    cwd=str(content_root()),
-                    base={
-                        "moshu_task_type": "planning",
-                        "moshu_storage_target": "session_draft",
-                        "local_cli_retry_attempts": 1,
-                    },
-                ),
+                extra_body={
+                    "moshu_task_type": "planning",
+                    "moshu_storage_target": "session_draft",
+                },
             )
             if not isinstance(repaired, dict):
                 raise ValueError("结构修复没有返回 JSON 对象")

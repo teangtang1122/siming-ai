@@ -7,19 +7,6 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 PROVIDER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
-LOCAL_CLI_PROVIDER_IDS = {
-    "claude_cli",
-    "codex_cli",
-    "opencode_cli",
-    "mimocode_cli",
-    "cursor_cli",
-    "kilocode_cli",
-    "qwen_code_cli",
-    "hermes_cli",
-    "openclaw_cli",
-    "dsh_cli",
-    "custom_cli",
-}
 LOCAL_RUNTIME_PROVIDER_IDS = {"local_llama_cpp"}
 APIProtocol = Literal["auto", "chat_completions", "responses"]
 MODEL_IDENTIFIER_MAX_LENGTH = 512
@@ -77,20 +64,14 @@ class ProviderModelOption(BaseModel):
 
 
 class APIConfigCreate(BaseModel):
-    """Schema for creating/updating an API or local CLI model config."""
+    """Schema for creating/updating an API or local runtime model config."""
 
     provider: str = Field(..., min_length=1, max_length=50, description="Provider id")
-    api_key: Optional[str] = Field(None, description="API key; not required for local CLI providers")
+    api_key: Optional[str] = Field(None, description="API key")
     default_model: str = Field(..., min_length=1, max_length=MODEL_IDENTIFIER_MAX_LENGTH, description="Default model name")
     base_url_override: Optional[str] = Field(None, max_length=500, description="Custom API endpoint")
     api_protocol: APIProtocol = Field("auto", description="OpenAI-compatible wire protocol")
-    provider_type: Optional[str] = Field(None, max_length=20, description="api, local_cli, or local_runtime")
-    cli_command: Optional[str] = Field(None, max_length=500, description="Local CLI command")
-    cli_args: Optional[str] = Field(
-        None,
-        max_length=2000,
-        description="Local CLI args as JSON array or shell-like text; may include {prompt} and {model}",
-    )
+    provider_type: Optional[str] = Field(None, max_length=20, description="api or local_runtime")
     max_output_tokens: Optional[int] = Field(None, ge=1, le=1000000, description="Max output tokens")
     context_window_tokens: Optional[int] = Field(
         None,
@@ -185,8 +166,6 @@ class ModelListRequest(BaseModel):
     provider: str = Field(..., min_length=1, max_length=50, description="Provider id")
     api_key: Optional[str] = Field(None, description="API key")
     base_url_override: Optional[str] = Field(None, max_length=500, description="Custom API endpoint")
-    cli_command: Optional[str] = Field(None, max_length=500, description="Local CLI command")
-    cli_args: Optional[str] = Field(None, max_length=2000, description="Local CLI args")
 
     @field_validator("provider")
     @classmethod
@@ -200,8 +179,6 @@ class ConnectionTestRequest(BaseModel):
     api_key: Optional[str] = Field(None, description="API key")
     base_url_override: Optional[str] = Field(None, max_length=500, description="Custom API endpoint")
     api_protocol: APIProtocol = Field("auto", description="OpenAI-compatible wire protocol")
-    cli_command: Optional[str] = Field(None, max_length=500, description="Local CLI command")
-    cli_args: Optional[str] = Field(None, max_length=2000, description="Local CLI args")
     model: Optional[str] = Field(None, max_length=MODEL_IDENTIFIER_MAX_LENGTH, description="Model used by the real generation smoke test")
     max_output_tokens: Optional[int] = Field(None, ge=1, le=10_000_000, description="Connection probe output ceiling including reasoning")
     timeout_seconds: Optional[int] = Field(

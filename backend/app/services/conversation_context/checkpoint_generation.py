@@ -11,7 +11,6 @@ from typing import Any
 
 from app.core.exceptions import LLMIncompleteResponseError
 
-from app.ai.local_cli_adapter import is_local_cli_provider
 from app.modules.operations.application.trace_decorators import observed
 
 from .assembly import _turn_cost
@@ -160,23 +159,6 @@ async def _call_checkpoint_model(
     call_budget: CheckpointCallBudget | None = None,
     initial_output_tokens: int | None = None,
 ) -> Any:
-    if is_local_cli_provider(binding.provider):
-        # ``tools=[]`` controls an API request, but cannot remove the shell,
-        # filesystem, global MCP, rules, or ambient configuration of a local
-        # Agent process.  Empty cwd and best-effort environment flags are not
-        # a hard security boundary against prompt injection in old history.
-        # Until every provider has a proven OS/CLI-level no-tool sandbox, no
-        # local Agent CLI may act as the checkpoint summarizer.  Keep the same
-        # model binding and fail explicitly; never downgrade to another
-        # provider behind the author's back.
-        raise ConversationContextError(
-            ConversationContextErrorCode.CHECKPOINT_FAILED,
-            (
-                "本机 Agent CLI 尚不能证明 checkpoint 所需的无工具、无文件、无 MCP "
-                "硬隔离，本次任务未执行；完整对话仍已保留。"
-                "请切换已验证的 API 模型后重试，或新建对话继续。"
-            ),
-        )
     minimum_output = _prior_quote_output_tokens(previous_author_quotes, counter)
     output = max(min(initial_output_tokens or _checkpoint_output(binding), binding.max_output_tokens), minimum_output)
     if output > binding.max_output_tokens:

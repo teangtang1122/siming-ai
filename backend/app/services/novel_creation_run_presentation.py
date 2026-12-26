@@ -269,15 +269,6 @@ async def judge_run_card_presentation(
     if not model:
         return _fallback_presentation(evidence, reason="未配置可用于展示裁决的模型")
     try:
-        extra_body = LLMGateway.local_cli_extra_body(
-            model,
-            base={
-                "moshu_task_type": "planning",
-                "local_cli_isolated": True,
-                "local_cli_allow_mcp": False,
-                "local_cli_timeout_seconds": 180,
-            },
-        )
         response = await LLMGateway.chat_completion(
             messages=[
                 {"role": "system", "content": _SYSTEM_PROMPT},
@@ -288,7 +279,7 @@ async def judge_run_card_presentation(
             max_tokens=500,
             timeout=180,
             retry=1,
-            extra_body=extra_body,
+            extra_body={"moshu_task_type": "planning"},
         )
         presentation = _normalize_model_presentation(
             parse_json_object(_text(response.get("content"))),

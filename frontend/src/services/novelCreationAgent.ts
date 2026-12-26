@@ -135,7 +135,6 @@ export async function runCreationAgentTurn(
   options: {
     conversationId?: string
     assistantMessageId?: string
-    localCliReadPaths?: string[]
     referenceContext?: AssistantReferenceContext
     clientTurnId?: string
     signal?: AbortSignal
@@ -161,8 +160,6 @@ export async function runCreationAgentTurn(
           conversation_id: options.conversationId,
           assistant_message_id: options.assistantMessageId,
           reference_context: options.referenceContext,
-          local_cli_read_permission_grant: options.localCliReadPaths?.length ? 'read_once' : 'none',
-          local_cli_read_paths: options.localCliReadPaths || [],
         }),
         signal: options.signal,
       })

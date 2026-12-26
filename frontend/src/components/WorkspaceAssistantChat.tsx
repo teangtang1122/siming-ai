@@ -39,7 +39,6 @@ import {
   ModelContextCapacityAlert,
 } from './assistant'
 import { motionAwareScrollBehavior } from '../utils/motion'
-import { extractExplicitLocalPaths } from '../utils/localCliPathGrant'
 import { useOperations } from '../shared/operations/queries'
 import { projectCatalogingMessages } from './assistant/catalogingNotifications'
 import {
@@ -276,9 +275,6 @@ function WorkspaceAssistantChat({
     generatedDraftRef.current = generatedDraft
   }, [generatedDraft])
 
-  const selectedProvider = String(defaultModel || '').split(':', 1)[0]
-  const isLocalCliModel = selectedProvider.endsWith('_cli')
-  const isOpenCodeCliModel = selectedProvider === 'opencode_cli'
   const catalogingMessages = useMemo(
     () => projectCatalogingMessages(operations, projectId),
     [operations, projectId],
@@ -1206,7 +1202,6 @@ function WorkspaceAssistantChat({
 
   const sendMessage = async (options?: {
     text?: string
-    readPaths?: string[]
   }) => {
     if (generating || historyLoading) {
       message.info(generating ? '当前任务仍在执行' : '正在加载对话，请稍候')
@@ -1217,34 +1212,6 @@ function WorkspaceAssistantChat({
       message.warning('请输入要发送给AI的内容')
       return
     }
-
-    const proposedReadPaths = isOpenCodeCliModel
-      ? (options?.readPaths ?? extractExplicitLocalPaths(userText))
-      : []
-    if (
-      isOpenCodeCliModel
-      && options?.readPaths === undefined
-      && proposedReadPaths.length > 0
-    ) {
-      Modal.confirm({
-        title: '仅允许 OpenCode 读取这些路径一次？',
-        okText: '创建只读快照并发送',
-        cancelText: '取消',
-        content: (
-          <div className="workspace-assistant-cli-grant-copy">
-            <p>路径文字本身不会被当作授权。确认后，司命才会为这一条消息创建受限的只读快照：</p>
-            <ul>
-              {proposedReadPaths.map((path) => <li key={path}><code>{path}</code></li>)}
-            </ul>
-            <p>OpenCode 只能读取隔离副本，不能访问原路径、父目录或相邻文件；不会获得 Shell 或写文件权限。</p>
-            <p>密钥、凭据、网络路径、符号链接及过大的目录会被后端拒绝；本轮结束后快照自动删除。</p>
-          </div>
-        ),
-        onOk: () => void sendMessage({ ...options, readPaths: proposedReadPaths }),
-      })
-      return
-    }
-    const grantedReadPaths = isOpenCodeCliModel ? proposedReadPaths : []
 
     const activeChapterDraft = (
       generatedDraft
@@ -1312,8 +1279,6 @@ function WorkspaceAssistantChat({
           model: defaultModel || undefined,
           temperature: 0.3,
           max_tokens: undefined,
-          local_cli_read_permission_grant: grantedReadPaths.length > 0 ? 'read_once' : 'none',
-          local_cli_read_paths: grantedReadPaths,
         }),
         signal: controller.signal,
       })
@@ -1747,18 +1712,6 @@ function WorkspaceAssistantChat({
         issue={modelContextCapacityIssue}
         onConfigure={() => navigate('/settings?section=context-governance')}
       />
-
-      {isLocalCliModel && !modelUnavailable && (
-        <Alert
-          className="workspace-assistant-cli-permission"
-          type="info"
-          showIcon
-          message="本机 CLI 将使用本轮临时 Siming MCP"
-          description={isOpenCodeCliModel
-            ? '只开放当前作品范围的工具；本地路径仍需另行确认并只提供临时只读快照。'
-            : '只开放当前作品范围的工具，启动参数已预先批准本轮 MCP；不会修改 CLI 的全局配置。'}
-        />
-      )}
 
       <div className="workspace-assistant-history">
         {conversations.length > 0 ? conversations.map((conversation) => (

@@ -108,16 +108,10 @@ async def preview_chapter_quality(
         chapter_title=str(title or (chapter.title if chapter else "") or "未命名章节").strip(),
         chapter_content=source,
     )
-    extra_body = LLMGateway.local_cli_extra_body(
-        model,
-        base={
-            "moshu_task_type": "evaluation",
-            "moshu_project_id": project_id,
-            # The editor passes the text explicitly. Scoring needs neither the
-            # filesystem nor MCP and therefore must stay isolated for CLI models.
-            "local_cli_isolated": True,
-        },
-    )
+    extra_body = {
+        "moshu_task_type": "evaluation",
+        "moshu_project_id": project_id,
+    }
     try:
         result = await LLMGateway.chat_completion(
             messages=messages,

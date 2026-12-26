@@ -12,7 +12,6 @@ import {
   Modal,
   Form,
   Input,
-  AutoComplete,
   Select,
   Tag,
   message,
@@ -34,10 +33,9 @@ import {
   FolderOpenOutlined,
   SaveOutlined,
   DesktopOutlined,
-  SafetyCertificateOutlined,
+  CopyOutlined,
   SettingOutlined,
   ApiOutlined,
-  RollbackOutlined,
 } from '@ant-design/icons'
 import { apiClient } from '../../api/client'
 import { projectKeys } from '../projects'
@@ -67,8 +65,6 @@ import {
 import { useInitialSettingsLoad } from './useInitialSettingsLoad'
 import {
   CUSTOM_PROVIDER_VALUE,
-  DEFAULT_CLI_ARGS,
-  DEFAULT_CLI_COMMANDS,
   PROVIDER_ID_PATTERN,
   PROVIDER_OPTIONS,
   READINESS_LABELS,
@@ -77,7 +73,6 @@ import {
   fallbackModelOptions,
   isCustomProviderSelection,
   isKnownProvider,
-  isLocalCliProvider,
   modelCapacityDefaults,
   normalizeDefaultModel,
   normalizeProviderModelOptions,
@@ -157,24 +152,15 @@ interface LauncherSettings extends LauncherGatewaySettings, DesktopPetSettings {
   browser_mode_description: string
 }
 
-interface CliIntegration {
-  provider: string
-  label: string
-  detected: boolean
-  command?: string | null
-  config_path?: string | null
-  configured: boolean
-  can_restore: boolean
-  changed?: boolean
-  status?: string
-  detail?: string
-}
-
-interface CliIntegrationScan {
-  status: string
-  clients: CliIntegration[]
-  detected_count: number
-  supported_count: number
+interface McpConnectionSnippet {
+  server_name: string
+  transport: string
+  mode: string
+  command: string
+  args: string[]
+  cwd: string
+  mcp_config_json: string
+  agent_prompt: string
 }
 
 interface SettingsPageProps {
@@ -224,9 +210,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
   const [installingUpdate, setInstallingUpdate] = useState(false)
   const [settingsSection, setSettingsSection] = useState<'ai' | 'app' | 'gateway'>('ai')
   const [pendingModelsOpen, setPendingModelsOpen] = useState(false)
-  const [cliIntegrations, setCliIntegrations] = useState<CliIntegrationScan | null>(null)
-  const [cliScanLoading, setCliScanLoading] = useState(false)
-  const [cliAction, setCliAction] = useState<string | null>(null)
+  const [mcpConnection, setMcpConnection] = useState<McpConnectionSnippet | null>(null)
   const [savingTaskModel, setSavingTaskModel] = useState<ModelTaskType>()
 
   const optionForModel = (
@@ -296,78 +280,27 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
     return () => window.cancelAnimationFrame(frame)
   }, [contextGovernanceRequested])
 
-  const scanCliIntegrations = async () => {
-    setCliScanLoading(true)
-    try {
-      const res = await apiClient.post<{ code: number; data: CliIntegrationScan }>('/config/cli-integrations/scan')
-      setCliIntegrations(res.data.data)
-      if (res.data.data.detected_count) message.success(`已找到 ${res.data.data.detected_count} 个本机 CLI；尚未修改任何配置`)
-      else message.info('没有找到受支持的本机 CLI；尚未修改任何配置')
-    } catch (err: any) {
-      message.error(err.message || '扫描本机 CLI 失败')
-    } finally {
-      setCliScanLoading(false)
+  useEffect(() => {
+    let active = true
+    apiClient.get<{ code: number; data: McpConnectionSnippet }>('/config/mcp-connection')
+      .then((res) => {
+        if (active) setMcpConnection(res.data.data)
+      })
+      .catch(() => {
+        // Non-blocking: card falls back to showing the generic command.
+      })
+    return () => {
+      active = false
     }
-  }
+  }, [])
 
-  const configureCliIntegration = (client: CliIntegration) => {
-    Modal.confirm({
-      title: `允许司命自动配置 ${client.label}？`,
-      width: 560,
-      icon: <SafetyCertificateOutlined />,
-      content: (
-        <div className="settings-cli-consent">
-          <Paragraph>只有确认后，司命才会修改这个 CLI 的配置；其他 CLI 不受影响。</Paragraph>
-          <ul>
-            <li>写入名为 siming 的 MCP 服务，并保留其他服务配置。</li>
-            <li>不会改变该 CLI 现有的沙箱、审批或工具权限设置。</li>
-            <li>修改前会保存可还原快照；若文件之后又被修改，还原会停止，避免覆盖新内容。</li>
-          </ul>
-          {client.config_path && <Text type="secondary">当前配置：<Text code>{client.config_path}</Text></Text>}
-        </div>
-      ),
-      okText: '我知情，自动配置',
-      cancelText: '取消',
-      onOk: async () => {
-        setCliAction(`configure:${client.provider}`)
-        try {
-          const res = await apiClient.post<{ code: number; data: CliIntegration }>(`/config/cli-integrations/${client.provider}/configure`)
-          const result = res.data.data
-          if (result.status === 'configured' && result.changed) message.success(`${client.label} 已配置，可随时在这里还原`)
-          else if (result.status === 'configured') message.info(`${client.label} 已是所需配置；未修改任何文件`)
-          else message.warning(result.detail || `${client.label} 未发生修改`)
-          await scanCliIntegrations()
-        } catch (err: any) {
-          message.error(err.message || `${client.label} 配置失败`)
-        } finally {
-          setCliAction(null)
-        }
-      },
-    })
-  }
-
-  const restoreCliIntegration = (client: CliIntegration) => {
-    Modal.confirm({
-      title: `还原 ${client.label} 的司命配置？`,
-      content: '司命会先确认配置文件仍与自动配置完成时一致；如果你或其他程序后来改过文件，将停止还原且不会覆盖新内容。',
-      okText: '检查并还原',
-      cancelText: '取消',
-      onOk: async () => {
-        setCliAction(`restore:${client.provider}`)
-        try {
-          const res = await apiClient.post<{ code: number; data: CliIntegration }>(`/config/cli-integrations/${client.provider}/restore`)
-          const result = res.data.data
-          if (result.status === 'restored') message.success(`${client.label} 已还原`)
-          else if (result.status === 'conflict') message.warning(result.detail)
-          else message.info(result.detail || '没有需要还原的配置')
-          await scanCliIntegrations()
-        } catch (err: any) {
-          message.error(err.message || `${client.label} 还原失败`)
-        } finally {
-          setCliAction(null)
-        }
-      },
-    })
+  const copyMcpText = async (text: string, successLabel: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      message.success(successLabel)
+    } catch {
+      message.error('复制失败，请手动选中下方内容复制')
+    }
   }
 
   useInitialSettingsLoad(fetchContentRoot, fetchLauncherSettings)
@@ -563,9 +496,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
           base_url_override: cfg.base_url_override || '',
           api_protocol: cfg.api_protocol || 'auto',
           model_request_parameter_drafts: Object.fromEntries(Object.entries(cfg.model_request_parameters || {}).map(([id, parameters]) => [id, JSON.stringify(parameters, null, 2)])),
-          provider_type: cfg.provider_type || (isLocalCliProvider(cfg.provider) ? 'local_cli' : 'api'),
-          cli_command: cfg.cli_command || DEFAULT_CLI_COMMANDS[cfg.provider] || '',
-          cli_args: cfg.cli_args || DEFAULT_CLI_ARGS[cfg.provider] || '',
+          provider_type: cfg.provider_type || 'api',
           api_key: '',
           max_output_tokens: cfg.max_output_tokens || cfg.effective_max_output_tokens || defaultOutputLimit(cfg.provider, defaultModel),
           context_window_tokens: cfg.context_window_tokens || undefined,
@@ -598,26 +529,19 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
         message.error('提供商标识只能包含字母、数字、下划线和短横线')
         return
       }
-      const isCli = isLocalCliProvider(provider)
       if (isCustomProviderSelection(values.provider) && !values.base_url_override) {
         message.error('自定义 OpenAI 兼容提供商必须填写 API 端点')
-        return
-      }
-      if (isCli && provider === 'custom_cli' && !values.cli_command) {
-        message.error('请填写本机 CLI 命令')
         return
       }
 
       const defaultModel = normalizeDefaultModel(provider, values.default_model)
       await apiClient.post('/config/models', {
         provider,
-        api_key: isCli ? undefined : values.api_key,
+        api_key: values.api_key,
         default_model: defaultModel,
-        base_url_override: isCli ? null : values.base_url_override || null,
-        api_protocol: isCli ? 'chat_completions' : values.api_protocol || 'auto',
-        provider_type: isCli ? 'local_cli' : 'api',
-        cli_command: isCli ? values.cli_command || DEFAULT_CLI_COMMANDS[provider] || null : null,
-        cli_args: isCli ? values.cli_args || DEFAULT_CLI_ARGS[provider] || null : null,
+        base_url_override: values.base_url_override || null,
+        api_protocol: values.api_protocol || 'auto',
+        provider_type: 'api',
         max_output_tokens: values.max_output_tokens || null,
         context_window_tokens: contextProfileSource && contextProfileSource !== 'configured'
           ? null
@@ -626,7 +550,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
         deconstruct_input_char_limit: values.deconstruct_input_char_limit || null,
         deconstruct_item_char_limit: values.deconstruct_item_char_limit || null,
         available_models: modelOptions,
-        model_request_parameters: isCli ? {} : parseModelRequestParameters(values.model_request_parameter_drafts),
+        model_request_parameters: parseModelRequestParameters(values.model_request_parameter_drafts),
       })
       message.success('配置已保存')
       setModalOpen(false)
@@ -666,7 +590,6 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
       setModelsLoading(false)
       return
     }
-    const isCli = isLocalCliProvider(provider)
     const savedConfig = configs.find((item) => item.provider === (editingProvider || provider))
     const savedOptions = persistedModelOptions(savedConfig)
     const fallbackOptions = savedOptions.length > 0
@@ -674,40 +597,6 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
       : fallbackModelOptions(provider)
     const isCustom = isCustomProviderSelection(form.getFieldValue('provider'))
     const baseUrl = form.getFieldValue('base_url_override') || undefined
-    if (isCli) {
-      setModelsLoading(true)
-      setModelDiscovery({ status: 'idle', message: provider === 'opencode_cli' ? '正在运行 OpenCode CLI 获取可用模型…' : '正在通过本机 CLI 获取可用模型…' })
-      setModelOptions(fallbackOptions)
-      try {
-        const res = await apiClient.post<{ code: number; data: { models: ModelOption[] } }>(
-          '/config/models/list',
-          {
-            provider,
-            cli_command: form.getFieldValue('cli_command') || DEFAULT_CLI_COMMANDS[provider],
-            cli_args: form.getFieldValue('cli_args') || DEFAULT_CLI_ARGS[provider],
-          }
-        )
-        if (fetchModelsSeqRef.current !== requestSeq) return
-        const options = normalizeProviderModelOptions(provider, res.data.data.models || [])
-        setModelOptions(options)
-        if (form.getFieldValue('context_profile_source') !== 'configured') {
-          applyCapacityForModel(provider, form.getFieldValue('default_model'), options)
-        }
-        setModelDiscovery({
-          status: 'success',
-          message: provider === 'opencode_cli'
-            ? `已由司命运行 OpenCode CLI，获取到 ${options.length} 个可用模型。`
-            : `已从本机 CLI 获取到 ${options.length} 个模型。`,
-        })
-      } catch (err: any) {
-        if (fetchModelsSeqRef.current !== requestSeq) return
-        setModelOptions(fallbackOptions)
-        setModelDiscovery({ status: 'manual', message: `CLI 模型发现失败：${err.message || '命令不可用'}。仍可手动填写模型名。` })
-      } finally {
-        if (fetchModelsSeqRef.current === requestSeq) setModelsLoading(false)
-      }
-      return
-    }
     if (isCustom && !baseUrl) {
       setModelsLoading(false)
       setModelOptions([])
@@ -769,15 +658,14 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
   const testConnection = async () => {
     const values = form.getFieldsValue()
     const provider = resolveProviderForSubmit(values)
-    const isCli = isLocalCliProvider(provider)
     const apiKey = form.getFieldValue('api_key')
     const hasSavedApiKey = Boolean(editingProvider && configs.find((item) => item.provider === editingProvider)?.api_key_configured)
-    if (!provider || (!isCli && !apiKey && !hasSavedApiKey)) {
+    if (!provider || (!apiKey && !hasSavedApiKey)) {
       message.warning('请先选择提供商并输入 API Key')
       return
     }
     const baseUrl = form.getFieldValue('base_url_override') || undefined
-    if (!isCli && !isKnownProvider(provider) && !baseUrl) {
+    if (!isKnownProvider(provider) && !baseUrl) {
       message.warning('自定义 OpenAI 兼容提供商必须填写 API 端点')
       return
     }
@@ -794,22 +682,18 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
         data: { api_protocol?: 'chat_completions' | 'responses'; base_url?: string }
       }>('/config/models/test', {
         provider,
-        api_key: isCli ? undefined : apiKey || undefined,
-        base_url_override: isCli ? undefined : baseUrl,
-        api_protocol: isCli ? undefined : values.api_protocol || 'auto',
-        cli_command: isCli ? values.cli_command || DEFAULT_CLI_COMMANDS[provider] : undefined,
-        cli_args: isCli ? values.cli_args || DEFAULT_CLI_ARGS[provider] : undefined,
+        api_key: apiKey || undefined,
+        base_url_override: baseUrl,
+        api_protocol: values.api_protocol || 'auto',
         model: values.default_model,
         max_output_tokens: values.max_output_tokens || undefined,
-        model_request_parameters: isCli ? {} : parseModelRequestParameters(values.model_request_parameter_drafts),
+        model_request_parameters: parseModelRequestParameters(values.model_request_parameter_drafts),
       })
       const protocol = response.data.data?.api_protocol
       const protocolLabel = protocol === 'responses' ? 'Responses API' : 'Chat Completions'
       setConnectionTestResult({
         success: true,
-        message: isCli
-          ? '本机 CLI 基础对话探测成功；长任务仍可能受到临时限流或服务容量影响'
-          : `模型基础对话探测成功（${protocolLabel}）；长任务仍可能受到临时限流或服务容量影响`,
+        message: `模型基础对话探测成功（${protocolLabel}）；长任务仍可能受到临时限流或服务容量影响`,
       })
     } catch (err: any) {
       setConnectionTestResult({ success: false, message: err.message || '连接失败' })
@@ -909,9 +793,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
     {
       title: '凭据',
       key: 'credential',
-      render: (_: unknown, record: ModelConfig) => (
-        isLocalCliProvider(record.provider) ? '本机工具，无需 API Key' : '已加密保存'
-      ),
+      render: () => '已加密保存',
     },
     {
       title: '全局默认',
@@ -970,13 +852,8 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
 
   const defaultModelOptions = modelOptions.length > 0 ? modelOptions : fallbackModelOptions(modalProvider)
   const customModelSelection = isCustomProviderSelection(modalProvider)
-  const manualModelEntry = !isLocalCliProvider(modalProvider) && modelDiscovery.status === 'manual'
-  const providerOptions = PROVIDER_OPTIONS.filter((option) => {
-    const cli = isLocalCliProvider(option.value)
-    if (launcherSettings?.gateway_headless && cli) return false
-    if (!editingProvider && apiSetupRequested) return !cli
-    return true
-  })
+  const manualModelEntry = modelDiscovery.status === 'manual'
+  const providerOptions = PROVIDER_OPTIONS
 
   return (
     <div className="settings-page">
@@ -1275,77 +1152,34 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
 
       {!launcherSettings?.gateway_headless && (
         <Card
-          className="settings-card settings-cli-integrations"
-          title={<span><ApiOutlined /> 本机 CLI 连接</span>}
+          className="settings-card settings-mcp-connection"
+          title={<span><ApiOutlined /> 外部 Agent 接入（标准 MCP）</span>}
           extra={(
-            <Button
-              icon={<DesktopOutlined />}
-              aria-label={cliIntegrations ? '重新扫描本机 CLI' : '扫描本机 CLI'}
-              loading={cliScanLoading}
-              onClick={() => void scanCliIntegrations()}
-            >
-              {cliIntegrations ? '重新扫描' : '扫描本机 CLI'}
-            </Button>
+            <Space wrap>
+              <Button
+                type="primary"
+                icon={<CopyOutlined />}
+                disabled={!mcpConnection}
+                onClick={() => mcpConnection && void copyMcpText(mcpConnection.agent_prompt, '已复制给 Agent 的配置指令')}
+              >
+                复制给 Agent 自动配置
+              </Button>
+              <Button
+                icon={<CopyOutlined />}
+                disabled={!mcpConnection}
+                onClick={() => mcpConnection && void copyMcpText(mcpConnection.mcp_config_json, '已复制 MCP JSON 配置')}
+              >
+                复制 JSON
+              </Button>
+            </Space>
           )}
         >
-          <Alert
-            showIcon
-            type="info"
-            message="默认不扫描，也不修改其他 CLI"
-            description="只有点击“扫描本机 CLI”后才会读取受支持 CLI 的安装与配置状态；扫描本身只读。找到后，你可以逐个决定是否自动配置或还原。"
-          />
-          {!cliIntegrations ? (
-            <div className="settings-cli-unscanned" role="status">
-              <DesktopOutlined />
-              <div>
-                <Text strong>尚未扫描本机 CLI</Text>
-                <Paragraph type="secondary">司命没有在后台读取或修改 Claude Code、Codex、OpenCode 等工具的配置。</Paragraph>
-              </div>
-            </div>
-          ) : cliIntegrations.clients.length === 0 ? (
-            <div className="settings-cli-unscanned" role="status">
-              <DesktopOutlined />
-              <div><Text strong>未检测到受支持的 CLI</Text><Paragraph type="secondary">本次扫描未修改任何配置。</Paragraph></div>
-            </div>
-          ) : (
-            <div className="settings-cli-list">
-              {cliIntegrations.clients.map((client) => (
-                <div className="settings-cli-item" key={client.provider}>
-                  <div className="settings-cli-item-main">
-                    <Space wrap>
-                      <Text strong>{client.label}</Text>
-                      <Tag color="blue">已检测到</Tag>
-                      <Tag color={client.configured ? 'success' : 'default'}>{client.configured ? '已连接司命' : '尚未连接'}</Tag>
-                    </Space>
-                    <Text type="secondary" ellipsis={{ tooltip: client.command || client.config_path || undefined }}>
-                      {client.command || client.config_path || '已找到配置目录'}
-                    </Text>
-                  </div>
-                  <Space wrap className="settings-cli-item-actions">
-                    <Button
-                      type={client.configured ? 'default' : 'primary'}
-                      icon={<SafetyCertificateOutlined />}
-                      loading={cliAction === `configure:${client.provider}`}
-                      disabled={Boolean(cliAction && cliAction !== `configure:${client.provider}`)}
-                      aria-label={`${client.configured ? '重新配置' : '自动配置'} ${client.label}`}
-                      onClick={() => configureCliIntegration(client)}
-                    >
-                      {client.configured ? '重新配置' : '自动配置'}
-                    </Button>
-                    <Button
-                      icon={<RollbackOutlined />}
-                      loading={cliAction === `restore:${client.provider}`}
-                      disabled={!client.can_restore || Boolean(cliAction && cliAction !== `restore:${client.provider}`)}
-                      aria-label={`还原 ${client.label}`}
-                      onClick={() => restoreCliIntegration(client)}
-                    >
-                      还原
-                    </Button>
-                  </Space>
-                </div>
-              ))}
-            </div>
-          )}
+          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+            任何支持标准 stdio MCP 的客户端或 Agent（Claude Desktop / Claude Code / Codex / Cursor / Windsurf / Cline / OpenCode / Cherry Studio 等）均可直接接入。司命不会修改外部工具配置；直接点击上方按钮复制给你的 Agent，让它自行完成配置即可。
+          </Paragraph>
+          <pre className="settings-mcp-snippet">
+            <code>{mcpConnection?.mcp_config_json || '正在读取本机 MCP 接入配置…'}</code>
+          </pre>
         </Card>
       )}
 
@@ -1389,9 +1223,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
               disabled={!!editingProvider}
               onChange={(provider) => {
                 const fallback = fallbackModelOptions(provider)
-                const baseUrlOverride = isLocalCliProvider(provider)
-                  ? undefined
-                  : form.getFieldValue('base_url_override')
+                const baseUrlOverride = form.getFieldValue('base_url_override')
                 setModelOptions(fallback)
                 setModelDiscovery({ status: 'idle' })
                 setConnectionTestResult(null)
@@ -1404,14 +1236,12 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
                     fallback[0],
                     baseUrlOverride,
                   ),
-                  provider_type: isLocalCliProvider(provider) ? 'local_cli' : 'api',
-                  cli_command: isLocalCliProvider(provider) ? DEFAULT_CLI_COMMANDS[provider] || '' : undefined,
-                  cli_args: isLocalCliProvider(provider) ? DEFAULT_CLI_ARGS[provider] || '' : undefined,
-                  api_key: isLocalCliProvider(provider) ? undefined : form.getFieldValue('api_key'),
+                  provider_type: 'api',
+                  api_key: form.getFieldValue('api_key'),
                   base_url_override: baseUrlOverride,
-                  api_protocol: isLocalCliProvider(provider) ? 'chat_completions' : 'auto',
+                  api_protocol: 'auto',
                 })
-                if (isLocalCliProvider(provider) || form.getFieldValue('api_key')) {
+                if (form.getFieldValue('api_key')) {
                   void fetchModels(provider)
                 }
               }}
@@ -1444,7 +1274,6 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
             </Form.Item>
           )}
 
-          {!isLocalCliProvider(modalProvider) && (
           <Form.Item
             name="api_key"
             label="API Key"
@@ -1460,10 +1289,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
               }}
             />
           </Form.Item>
-          )}
 
-          {!isLocalCliProvider(modalProvider) && (
-          <>
           <Form.Item
             name="base_url_override"
             label={customModelSelection ? 'API 端点' : '自定义 API 端点（可选）'}
@@ -1505,92 +1331,13 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
               style={{ marginBottom: 16 }}
             />
           )}
-          </>
-          )}
-
-          {isLocalCliProvider(modalProvider) && (
-            <>
-              <Alert
-                showIcon
-                type={modelDiscovery.status === 'manual' ? 'warning' : modelDiscovery.status === 'success' ? 'success' : 'info'}
-                message={modelsLoading ? '正在获取 CLI 模型列表…' : modelDiscovery.message || '司命可以直接运行本机 CLI 获取可用模型。'}
-                action={(
-                  <Button size="small" icon={<ReloadOutlined />} loading={modelsLoading} onClick={() => void fetchModels()}>
-                    {modalProvider === 'opencode_cli' ? '刷新 OpenCode 模型' : '刷新 CLI 模型'}
-                  </Button>
-                )}
-                style={{ marginBottom: 16 }}
-              />
-              <Form.Item
-                name="cli_command"
-                label="本机 CLI 命令"
-                extra="例如 claude、codex、opencode，或完整可执行文件路径。"
-                rules={[{ required: modalProvider === 'custom_cli', message: '请填写本机 CLI 命令' }]}
-              >
-                <Input
-                  placeholder={DEFAULT_CLI_COMMANDS[modalProvider] || 'my-agent-cli'}
-                  onBlur={() => {
-                    if (modalProvider && isLocalCliProvider(modalProvider)) {
-                      fetchModels()
-                    }
-                  }}
-                />
-              </Form.Item>
-              <Form.Item
-                name="cli_args"
-                label="CLI 参数"
-                extra="JSON 数组或普通参数字符串。可使用 {prompt} 和 {model} 占位符；默认参数不绕过审批，项目权限只在聊天中由你单次授权。"
-              >
-                <Input.TextArea
-                  rows={3}
-                  placeholder={DEFAULT_CLI_ARGS[modalProvider] || '["{prompt}"]'}
-                  onBlur={() => {
-                    if (modalProvider && isLocalCliProvider(modalProvider)) {
-                      fetchModels()
-                    }
-                  }}
-                />
-              </Form.Item>
-              <Button
-                type="link"
-                size="small"
-                icon={<ReloadOutlined spin={testingConnection} />}
-                loading={testingConnection}
-                onClick={testConnection}
-                style={{ padding: 0, marginTop: -8, marginBottom: 12 }}
-              >
-                测试本机 CLI
-              </Button>
-            </>
-          )}
 
           <Form.Item
             name="default_model"
             label="默认模型"
-            extra={isLocalCliProvider(modalProvider) ? '列表由司命调用本机 CLI 自动获取；仍可直接输入模型名作为兜底。' : undefined}
             rules={[{ required: true, whitespace: true, message: '请选择默认模型名' }]}
           >
-            {isLocalCliProvider(modalProvider) ? (
-              <AutoComplete
-                options={defaultModelOptions.map((m) => ({
-                  value: m.id,
-                  label: m.display_name || m.id,
-                }))}
-                placeholder="输入 CLI 支持的模型名，或选择候选项"
-                // In combobox mode AutoComplete uses the current value as its search text.
-                // Keep every discovered model visible when an existing configuration is opened.
-                filterOption={false}
-                onChange={(modelName) => {
-                  const provider = resolveProviderForSubmit(form.getFieldsValue())
-                  form.setFieldsValue(defaultSafetyLimits(
-                    provider,
-                    modelName,
-                    optionForModel(provider, modelName, defaultModelOptions),
-                    form.getFieldValue('base_url_override'),
-                  ))
-                }}
-              />
-            ) : manualModelEntry ? (
+            {manualModelEntry ? (
               <Input
                 placeholder="例如 openai/gpt-4o-mini 或 vendor-model-name"
                 onChange={(event) => {
@@ -1688,33 +1435,29 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
               label: '高级设置（协议、请求参数、输出限制与拆书参数）',
               children: (
                 <>
-                  {!isLocalCliProvider(modalProvider) && (
-                    <>
-                      <Form.Item
-                        name="api_protocol"
-                        label="API 协议"
-                        initialValue="auto"
-                        extra="推荐自动识别。若服务商文档要求 Responses API 或 Codex API，可直接选择。"
-                      >
-                        <Select
-                          options={[
-                            { value: 'auto', label: '自动识别（推荐）' },
-                            { value: 'chat_completions', label: 'Chat Completions' },
-                            { value: 'responses', label: 'Responses API' },
-                          ]}
-                        />
-                      </Form.Item>
-                      <Form.Item
-                        name={['model_request_parameter_drafts', parameterModel || '__new__']}
-                        label={`高级请求参数 · ${parameterModel || '先选择模型'}`}
-                        initialValue="{}"
-                        extra={'按 API 与模型独立保存。{} 使用自动适配；{"temperature":null} 省略温度。'}
-                        rules={[{ validator: async (_, value) => { parseModelRequestParameters({ [parameterModel || '__new__']: value || '{}' }) } }]}
-                      >
-                        <Input.TextArea disabled={!parameterModel} autoSize={{ minRows: 3, maxRows: 10 }} placeholder={'{"temperature":null}'} />
-                      </Form.Item>
-                    </>
-                  )}
+                  <Form.Item
+                    name="api_protocol"
+                    label="API 协议"
+                    initialValue="auto"
+                    extra="推荐自动识别。若服务商文档要求 Responses API 或 Codex API，可直接选择。"
+                  >
+                    <Select
+                      options={[
+                        { value: 'auto', label: '自动识别（推荐）' },
+                        { value: 'chat_completions', label: 'Chat Completions' },
+                        { value: 'responses', label: 'Responses API' },
+                      ]}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name={['model_request_parameter_drafts', parameterModel || '__new__']}
+                    label={`高级请求参数 · ${parameterModel || '先选择模型'}`}
+                    initialValue="{}"
+                    extra={'按 API 与模型独立保存。{} 使用自动适配；{"temperature":null} 省略温度。'}
+                    rules={[{ validator: async (_, value) => { parseModelRequestParameters({ [parameterModel || '__new__']: value || '{}' }) } }]}
+                  >
+                    <Input.TextArea disabled={!parameterModel} autoSize={{ minRows: 3, maxRows: 10 }} placeholder={'{"temperature":null}'} />
+                  </Form.Item>
                   <Form.Item
                     name="max_output_tokens"
                     label="模型最大输出 tokens"
@@ -1746,8 +1489,6 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
             }]}
           />
 
-          {!isLocalCliProvider(modalProvider) && (
-          <>
           <Button
             type="default"
             icon={<ReloadOutlined spin={testingConnection} />}
@@ -1768,8 +1509,6 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
               }
               {' '}{connectionTestResult.message}
             </div>
-          )}
-          </>
           )}
         </Form>
       </Modal>

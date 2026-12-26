@@ -80,8 +80,6 @@ def creation_receipt_reply(
         for item in tool_results
     ):
         return "本轮只完成了立项工具读取，没有保存任何修改。请明确要写入的对象和内容后重试。"
-    if tool_mode == "direct_mcp":
-        return "本轮没有获得可验证的 MCP 结果，因此无法确认读取或修改了立项数据。请重试。"
     if tool_results:
         return "本轮执行了立项工具，但没有产生可确认的写入。请调整要求后重试。"
     return "本轮未执行任何立项工具，因此没有读取或修改立项数据。请重试。"
