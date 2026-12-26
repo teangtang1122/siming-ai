@@ -29,7 +29,7 @@ Siming is a free and open-source, local-first AI workspace for planning, writing
 
 *新书立项工作台：先形成一套故事方向，再通过对话持续调整角色、世界观、卷纲和前 3 章细纲。图中内容均为虚构演示数据。*
 
-> **当前版本 3.5.5**：全面提升建档、上下文准备、工具调用参数纠错与新书立项稳定性，重构写作台与助手交互体验，并集中修复 PC 后端、PC 前端与 Android 端 40 余项隐蔽缺陷。PC、Android 和 Gateway 同步版本号。完整变化见 [3.5.5 发布说明](docs/release-notes-3.5.5.md)。
+> **当前版本 3.5.6**：保留纯标准 stdio MCP Server（任意 MCP Agent 通用，一键复制配置即可接入）并移除内部反向驱动本机 CLI 与第三方配置修改；大幅精简桌面端导航与作品工作区（16 项菜单合并为 5 个平级主区），并在写作页新增「速查设定」抽屉。PC、Android 和 Gateway 同步版本号。完整变化见 [3.5.6 发布说明](docs/release-notes-3.5.6.md)。
 >
 > **模型实测：OpenAI GPT-6-Luna 已通过 PC 立项、章节草稿生成及用户复测；DeepSeek 已通过 PC 建档实测；本地 Qwen3.8 27B Q3 在 64K 上下文配置下已完成立项、写作、建档流程。各项测试的范围见下方[已实测模型](#已实测模型)，不代表所有轮次都不会失败。**
 
