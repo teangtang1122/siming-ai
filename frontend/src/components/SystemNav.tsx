@@ -1,10 +1,9 @@
 import { useNavigate, useLocation } from 'react-router-dom'
 import { Button, Space, Tooltip, Typography } from 'antd'
-import { BookOutlined, DeleteOutlined, ExperimentOutlined, HomeOutlined, InfoCircleOutlined, PlusOutlined, RocketOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons'
+import { BookOutlined, HomeOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons'
 import ThemeSwitcher from '../themes/ThemeSwitcher'
 import { useGatewayRuntime } from './GatewayRuntimeContext'
 import AppVersion from './AppVersion'
-import { ContextInspectorButton } from '../shared/ui/ContextInspectorButton'
 import PageNavigation from './PageNavigation'
 import { confirmPageNavigation } from '../shared/pageNavigationGuard'
 
@@ -12,39 +11,32 @@ const { Text } = Typography
 
 interface SystemNavProps {
   /** Highlight the current page */
-  current?: 'dashboard' | 'creation' | 'assistant' | 'getting-started' | 'settings' | 'external-agent' | 'models' | 'about' | 'recycle-bin'
+  current?: 'dashboard' | 'assistant' | 'getting-started' | 'settings' | 'about' | 'recycle-bin'
 }
 
 /**
- * Shared navigation bar for system-level pages:
- * Dashboard (作品管理). Settings and External Agent / MCP now live in the desktop GUI.
+ * Compact system-level navigation bar:
+ * Keeps only primary creation destinations (作品库 / AI 立项助手) and Settings.
  */
 function SystemNav({ current }: SystemNavProps) {
   const routerNavigate = useNavigate()
   const navigate = (path: string) => confirmPageNavigation(() => routerNavigate(path))
   const location = useLocation()
   const { headless } = useGatewayRuntime()
-  // Auto-detect current page if not specified
   const active = current || (() => {
     if (location.pathname === '/dashboard' || location.pathname === '/') return 'dashboard'
-    if (location.pathname === '/novel-creation') return 'creation'
     if (location.pathname === '/gui') return 'assistant'
     if (location.pathname === '/getting-started') return 'getting-started'
     if (location.pathname === '/settings') return 'settings'
     if (location.pathname === '/about') return 'about'
-    if (location.pathname === '/external-agent') return 'external-agent'
-    if (location.pathname === '/models') return 'models'
     if (location.pathname === '/recycle-bin') return 'recycle-bin'
     return ''
   })()
 
   const navItems = [
     { key: 'dashboard', label: '作品库', icon: <HomeOutlined />, path: '/dashboard' },
-    { key: 'creation', label: '新书立项', icon: <PlusOutlined />, path: '/novel-creation' },
-    { key: 'assistant', label: 'AI 助手', icon: <RobotOutlined />, path: '/gui' },
-    { key: 'getting-started', label: '快速开始', icon: <RocketOutlined />, path: '/getting-started' },
-    { key: 'models', label: '模型与训练', icon: <ExperimentOutlined />, path: '/models' },
-  ].filter((item) => !headless || !['assistant', 'getting-started'].includes(item.key))
+    { key: 'assistant', label: 'AI 立项助手', icon: <RobotOutlined />, path: '/gui' },
+  ].filter((item) => !headless || item.key !== 'assistant')
 
   return (
     <nav className="system-nav" aria-label="系统导航">
@@ -55,42 +47,23 @@ function SystemNav({ current }: SystemNavProps) {
       </button>
       <Space size={4} className="system-nav-links">
         {navItems.map((item) => (
-          <Tooltip key={item.key} title={item.label}>
-            <Button
-              type="text"
-              icon={item.icon}
-              className={active === item.key ? 'system-nav-link-active' : undefined}
-              aria-label={item.label}
-              aria-current={active === item.key ? 'page' : undefined}
-              onClick={() => navigate(item.path)}
-            >
-              {item.label}
-            </Button>
-          </Tooltip>
+          <Button
+            key={item.key}
+            type="text"
+            icon={item.icon}
+            className={active === item.key ? 'system-nav-link-active' : undefined}
+            aria-label={item.label}
+            aria-current={active === item.key ? 'page' : undefined}
+            onClick={() => navigate(item.path)}
+          >
+            {item.label}
+          </Button>
         ))}
       </Space>
       <div className="system-nav-tools">
         <PageNavigation />
-        <Button
-          type="text"
-          icon={<DeleteOutlined />}
-          aria-current={active === 'recycle-bin' ? 'page' : undefined}
-          className={active === 'recycle-bin' ? 'system-nav-tool-active' : undefined}
-          onClick={() => navigate('/recycle-bin')}
-        >回收站</Button>
-        <ContextInspectorButton label="调用记录" />
         <span id="global-operation-nav-slot" className="global-operation-nav-slot" />
-        <Tooltip title="关于我们">
-          <Button
-            type="text"
-            icon={<InfoCircleOutlined />}
-            className={active === 'about' ? 'system-nav-tool-active' : undefined}
-            aria-label="关于我们"
-            aria-current={active === 'about' ? 'page' : undefined}
-            onClick={() => navigate('/about')}
-          />
-        </Tooltip>
-        <Tooltip title="系统设置">
+        <Tooltip title="系统设置（模型 / MCP / 数据）">
           <Button
             type="text"
             icon={<SettingOutlined />}
@@ -98,7 +71,9 @@ function SystemNav({ current }: SystemNavProps) {
             aria-label="系统设置"
             aria-current={active === 'settings' ? 'page' : undefined}
             onClick={() => navigate('/settings')}
-          />
+          >
+            设置
+          </Button>
         </Tooltip>
         <ThemeSwitcher />
       </div>

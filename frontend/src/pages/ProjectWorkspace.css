@@ -100,6 +100,21 @@
   min-height: 0;
 }
 
+.project-workspace-subtabs {
+  background: var(--ant-color-bg-container);
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  flex-shrink: 0;
+  padding: 0 20px;
+}
+
+.project-workspace-subtabs .ant-tabs-nav {
+  margin-bottom: 0;
+}
+
+.project-workspace-subtabs .ant-tabs-nav::before {
+  border-bottom: 0;
+}
+
 .project-workspace-content {
   background: var(--ant-color-bg-layout);
   flex: 1;

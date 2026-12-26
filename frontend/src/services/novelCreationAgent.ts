@@ -267,11 +267,11 @@ export async function startNovelCreationConceptRun(
 
 /** Full structured editor remains a secondary view, not the conversation control plane. */
 export function workbenchUrl(sessionId: string, runIdOrStage?: string, model?: string) {
-  const params = new URLSearchParams({ session: sessionId })
+  const params = new URLSearchParams({ creationSession: sessionId })
   if (runIdOrStage) {
     if (runIdOrStage.startsWith('run-') || runIdOrStage.length > 20) params.set('run', runIdOrStage)
-    else params.set('stage', runIdOrStage)
+    else params.set('artifact', runIdOrStage)
   }
   if (model) params.set('model', model)
-  return `/novel-creation?${params.toString()}`
+  return `/gui?${params.toString()}`
 }

@@ -23,6 +23,7 @@ import {
   ArrowDownOutlined,
   ArrowUpOutlined,
   AuditOutlined,
+  BookOutlined,
   DeleteOutlined,
   DiffOutlined,
   FileTextOutlined,
@@ -51,6 +52,7 @@ import {
 } from './WriterReviewDialogs'
 import { useWriterSourceNavigation } from './useWriterSourceNavigation'
 import { WriterSaveActions, WriterSaveGuidance, type ChapterSaveMode } from './WriterSaveActions'
+import { QuickReferenceDrawer } from './QuickReferenceDrawer'
 import { buildTextDiff } from './textDiff'
 
 const DIFF_TYPE_LABEL: Record<string, string> = {
@@ -266,6 +268,7 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
   const [appliedDeAiRevision, setAppliedDeAiRevision] = useState<AppliedDeAiRevision | null>(null)
   const [appliedGeneratedRevision, setAppliedGeneratedRevision] = useState<AppliedGeneratedRevision | null>(null)
   const [revisionCompareOpen, setRevisionCompareOpen] = useState(false)
+  const [quickRefOpen, setQuickRefOpen] = useState(false)
   const [qualityOpen, setQualityOpen] = useState(false)
   const [qualityLoading, setQualityLoading] = useState(false)
   const [qualityModel, setQualityModel] = useState<string>()
@@ -1570,6 +1573,14 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
               )}
             </div>
             <Space wrap className="writer-editor-actions">
+              <Tooltip title="不离开编辑器，快速查阅本章大纲、角色与世界观设定">
+                <Button
+                  icon={<BookOutlined />}
+                  onClick={() => setQuickRefOpen(true)}
+                >
+                  速查设定
+                </Button>
+              </Tooltip>
               {pendingGeneratedDraft && (
                 <Button
                   danger
@@ -1835,6 +1846,12 @@ function WriterPage({ projectId, focusChapterId, sourceLocatorKey }: WriterPageP
           onGenerate: generateDeAiPreview,
           onApply: applyDeAiPreview,
         }}
+      />
+      <QuickReferenceDrawer
+        projectId={projectId}
+        open={quickRefOpen}
+        activeOutlineNodeId={detail?.outline_node_id || pendingGeneratedDraft?.outlineNodeId || null}
+        onClose={() => setQuickRefOpen(false)}
       />
       <Modal
         title="正式正文与 AI 修订候选对比"

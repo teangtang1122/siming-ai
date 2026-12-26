@@ -124,7 +124,7 @@ function ExternalAgentPage({ embedded = false }: ExternalAgentPageProps = {}) {
 
   return (
     <div style={{ padding: 24, maxWidth: 900, margin: '0 auto' }}>
-      {!embedded && <SystemNav current="external-agent" />}
+      {!embedded && <SystemNav current="settings" />}
 
       <Title level={3}>
         <ApiOutlined style={{ marginRight: 8 }} />

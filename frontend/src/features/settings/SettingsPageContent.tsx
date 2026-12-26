@@ -1,6 +1,6 @@
 import { parseModelRequestParameters } from './modelRequestParameters'
 import { formatApiDateTime } from '../../utils/dateTime'
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -36,7 +36,11 @@ import {
   CopyOutlined,
   SettingOutlined,
   ApiOutlined,
+  InfoCircleOutlined,
+  RocketOutlined,
+  BranchesOutlined,
 } from '@ant-design/icons'
+import { openContextInspector } from '../../shared/contextInspector'
 import { apiClient } from '../../api/client'
 import { projectKeys } from '../projects'
 import SystemNav from '../../components/SystemNav'
@@ -163,14 +167,35 @@ interface McpConnectionSnippet {
   agent_prompt: string
 }
 
+type SettingsSectionKey = 'ai' | 'local-models' | 'mcp' | 'gateway' | 'app'
+
 interface SettingsPageProps {
   embedded?: boolean
+  localModelsSlot?: ReactNode
+  externalMcpSlot?: ReactNode
+  terminalSlot?: ReactNode
 }
 
-function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
+function initialSettingsTab(): SettingsSectionKey {
+  if (typeof window === 'undefined') return 'ai'
+  const requested = new URLSearchParams(window.location.search).get('tab')
+  if (requested === 'local-models' || requested === 'mcp' || requested === 'gateway' || requested === 'app' || requested === 'ai') {
+    return requested
+  }
+  return 'ai'
+}
+
+function SettingsPage({
+  embedded = false,
+  localModelsSlot,
+  externalMcpSlot,
+  terminalSlot,
+}: SettingsPageProps = {}) {
   const apiSetupRequested = new URLSearchParams(window.location.search).get('setup') === 'api'
   const contextGovernanceRequested = typeof window !== 'undefined'
     && new URLSearchParams(window.location.search).get('section') === 'context-governance'
+  const logsRequested = typeof window !== 'undefined'
+    && new URLSearchParams(window.location.search).get('section') === 'logs'
   const queryClient = useQueryClient()
   const fetchModelsSeqRef = useRef(0)
   const modelConfigsQuery = useSharedModelConfigs()
@@ -208,7 +233,7 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [downloadingUpdate, setDownloadingUpdate] = useState(false)
   const [installingUpdate, setInstallingUpdate] = useState(false)
-  const [settingsSection, setSettingsSection] = useState<'ai' | 'app' | 'gateway'>('ai')
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionKey>(initialSettingsTab)
   const [pendingModelsOpen, setPendingModelsOpen] = useState(false)
   const [mcpConnection, setMcpConnection] = useState<McpConnectionSnippet | null>(null)
   const [savingTaskModel, setSavingTaskModel] = useState<ModelTaskType>()
@@ -868,13 +893,53 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
       <Tabs
         className="settings-tabs"
         activeKey={settingsSection}
-        onChange={(key) => setSettingsSection(key as 'ai' | 'app' | 'gateway')}
+        onChange={(key) => setSettingsSection(key as SettingsSectionKey)}
         items={[
-          { key: 'ai', label: '模型与 AI' },
-          { key: 'gateway', label: '跨设备 Gateway' },
-          { key: 'app', label: '应用与数据' },
-        ].filter((item) => !launcherSettings?.gateway_headless || item.key !== 'app')}
+          { key: 'ai', label: '模型 API' },
+          ...(!launcherSettings?.gateway_headless && localModelsSlot ? [{ key: 'local-models', label: '本地模型' }] : []),
+          ...(!launcherSettings?.gateway_headless ? [{ key: 'mcp', label: '外部 MCP' }] : []),
+          { key: 'gateway', label: '跨设备同步' },
+          ...(!launcherSettings?.gateway_headless ? [{ key: 'app', label: '应用与数据' }] : []),
+        ]}
       />
+
+      {settingsSection === 'local-models' && localModelsSlot}
+
+      {settingsSection === 'mcp' && !launcherSettings?.gateway_headless && (
+        <>
+          <Card
+            className="settings-card settings-mcp-connection"
+            title={<span><ApiOutlined /> 外部 Agent 接入（标准 MCP）</span>}
+            extra={(
+              <Space wrap>
+                <Button
+                  type="primary"
+                  icon={<CopyOutlined />}
+                  disabled={!mcpConnection}
+                  onClick={() => mcpConnection && void copyMcpText(mcpConnection.agent_prompt, '已复制给 Agent 的配置指令')}
+                >
+                  复制给 Agent 自动配置
+                </Button>
+                <Button
+                  icon={<CopyOutlined />}
+                  disabled={!mcpConnection}
+                  onClick={() => mcpConnection && void copyMcpText(mcpConnection.mcp_config_json, '已复制 MCP JSON 配置')}
+                >
+                  复制 JSON
+                </Button>
+              </Space>
+            )}
+          >
+            <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+              任何支持标准 stdio MCP 的客户端或 Agent（Claude Desktop / Claude Code / Codex / Cursor / Windsurf / Cline / OpenCode / Cherry Studio 等）均可直接接入。司命不会修改外部工具配置；直接点击上方按钮复制给你的 Agent，让它自行完成配置即可。
+            </Paragraph>
+            <pre className="settings-mcp-snippet">
+              <code>{mcpConnection?.mcp_config_json || '正在读取本机 MCP 接入配置…'}</code>
+            </pre>
+          </Card>
+          {externalMcpSlot}
+        </>
+      )}
 
       {settingsSection === 'gateway' && (
         <GatewaySettingsPanel
@@ -991,6 +1056,27 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
           未指定时自动使用默认目录。切换目录会迁移现有作品资料；为了避免混入无关文件，新目录必须为空，或是已经由司命创建过的小说数据目录。
         </p>
       </Card>
+
+      <Card className="settings-card" title="系统工具与帮助">
+        <Space wrap>
+          <SettingsNavButton path="/recycle-bin" icon={<DeleteOutlined />}>回收站</SettingsNavButton>
+          <Button icon={<BranchesOutlined />} onClick={() => openContextInspector({})}>AI 诊断日志</Button>
+          <SettingsNavButton path="/getting-started" icon={<RocketOutlined />}>新手引导</SettingsNavButton>
+          <SettingsNavButton path="/about" icon={<InfoCircleOutlined />}>关于司命</SettingsNavButton>
+        </Space>
+      </Card>
+
+      {terminalSlot && (
+        <Collapse
+          className="settings-card"
+          defaultActiveKey={logsRequested ? ['runtime-logs'] : []}
+          items={[{
+            key: 'runtime-logs',
+            label: '运行日志（排障与诊断）',
+            children: terminalSlot,
+          }]}
+        />
+      )}
       </>}
 
       {settingsSection === 'ai' && <>
@@ -1149,39 +1235,6 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
           }]}
         />
       </div>
-
-      {!launcherSettings?.gateway_headless && (
-        <Card
-          className="settings-card settings-mcp-connection"
-          title={<span><ApiOutlined /> 外部 Agent 接入（标准 MCP）</span>}
-          extra={(
-            <Space wrap>
-              <Button
-                type="primary"
-                icon={<CopyOutlined />}
-                disabled={!mcpConnection}
-                onClick={() => mcpConnection && void copyMcpText(mcpConnection.agent_prompt, '已复制给 Agent 的配置指令')}
-              >
-                复制给 Agent 自动配置
-              </Button>
-              <Button
-                icon={<CopyOutlined />}
-                disabled={!mcpConnection}
-                onClick={() => mcpConnection && void copyMcpText(mcpConnection.mcp_config_json, '已复制 MCP JSON 配置')}
-              >
-                复制 JSON
-              </Button>
-            </Space>
-          )}
-        >
-          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            任何支持标准 stdio MCP 的客户端或 Agent（Claude Desktop / Claude Code / Codex / Cursor / Windsurf / Cline / OpenCode / Cherry Studio 等）均可直接接入。司命不会修改外部工具配置；直接点击上方按钮复制给你的 Agent，让它自行完成配置即可。
-          </Paragraph>
-          <pre className="settings-mcp-snippet">
-            <code>{mcpConnection?.mcp_config_json || '正在读取本机 MCP 接入配置…'}</code>
-          </pre>
-        </Card>
-      )}
 
       <div id="context-governance-settings">
         <Collapse
@@ -1514,6 +1567,16 @@ function SettingsPage({ embedded = false }: SettingsPageProps = {}) {
       </Modal>
     </div>
   )
+}
+
+function SettingsRouterButton({ path, icon, children }: { path: string; icon?: ReactNode; children: ReactNode }) {
+  const navigate = useNavigate()
+  return <Button icon={icon} onClick={() => navigate(path)}>{children}</Button>
+}
+
+function SettingsNavButton({ path, icon, children }: { path: string; icon?: ReactNode; children: ReactNode }) {
+  const inRouter = useInRouterContext()
+  return inRouter ? <SettingsRouterButton path={path} icon={icon}>{children}</SettingsRouterButton> : <Button icon={icon} href={path}>{children}</Button>
 }
 
 function GettingStartedRouterButton() {

@@ -1,30 +1,19 @@
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
-import { Button, Layout, Menu, Spin, Tooltip } from 'antd'
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { Button, Layout, Menu, Spin, Tabs, Tooltip } from 'antd'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useProject } from '../features/projects'
 import {
-  AuditOutlined,
-  DeleteOutlined,
-  BarChartOutlined,
   BookOutlined,
   BranchesOutlined,
-  ExportOutlined,
-  FileAddOutlined,
-  FileTextOutlined,
-  GlobalOutlined,
-  TeamOutlined,
-  ThunderboltOutlined,
-  ApartmentOutlined,
   DatabaseOutlined,
+  DeleteOutlined,
   HomeOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   RobotOutlined,
   SettingOutlined,
-  BulbOutlined,
-  ClockCircleOutlined,
-  CompassOutlined,
-  SafetyCertificateOutlined,
+  TeamOutlined,
+  ToolOutlined,
 } from '@ant-design/icons'
 import AiSidePanel from '../components/AiSidePanel'
 import TabCache from '../components/TabCache'
@@ -37,7 +26,12 @@ import { QueryStateNotice } from '../shared/ui/runtime'
 import { CatalogingRefreshBridge } from '../features/cataloging/CatalogingRefreshBridge'
 import './ProjectWorkspace.css'
 import PageNavigation from '../components/PageNavigation'
-import { PROJECT_PAGES, type ProjectPageKey } from '../shared/navigation'
+import {
+  PROJECT_HUBS,
+  PROJECT_PAGES,
+  type ProjectHubKey,
+  type ProjectPageKey,
+} from '../shared/navigation'
 import { confirmPageNavigation } from '../shared/pageNavigationGuard'
 
 const { Sider, Content } = Layout
@@ -61,27 +55,30 @@ const CreationBriefPage = lazy(() => import('./CreationBriefPage'))
 
 type MenuKey = ProjectPageKey
 
-const PAGE_TITLES = Object.fromEntries(PROJECT_PAGES.map((page) => [page.key, page.title])) as Record<MenuKey, string>
-const PAGE_ICONS = {
-  writer: <BookOutlined />, outline: <BranchesOutlined />, creation: <CompassOutlined />,
-  characters: <TeamOutlined />, world: <GlobalOutlined />, visualization: <ApartmentOutlined />,
-  governance: <SafetyCertificateOutlined />, context: <AuditOutlined />, cataloging: <DatabaseOutlined />,
-  stats: <BarChartOutlined />, deconstruct: <ThunderboltOutlined />, import: <FileAddOutlined />,
-  export: <ExportOutlined />, scheduler: <ClockCircleOutlined />, skills: <BulbOutlined />, prompts: <FileTextOutlined />,
+const PAGE_BY_KEY = Object.fromEntries(
+  PROJECT_PAGES.map((page) => [page.key, page]),
+) as Record<MenuKey, typeof PROJECT_PAGES[number]>
+
+const PAGES_BY_HUB = Object.fromEntries(
+  PROJECT_HUBS.map((hub) => [
+    hub.key,
+    PROJECT_PAGES.filter((page) => page.hub === hub.key),
+  ]),
+) as Record<ProjectHubKey, Array<typeof PROJECT_PAGES[number]>>
+
+const HUB_ICONS: Record<ProjectHubKey, JSX.Element> = {
+  writer: <BookOutlined />,
+  outline: <BranchesOutlined />,
+  lore: <TeamOutlined />,
+  archive: <DatabaseOutlined />,
+  toolbox: <ToolOutlined />,
 }
-const MENU_GROUPS = [
-  { key: 'story-library', label: '故事资料', icon: <TeamOutlined /> },
-  { key: 'continuity', label: '连续性与档案', icon: <SafetyCertificateOutlined /> },
-  { key: 'toolbox', label: '工具与发布', icon: <ThunderboltOutlined /> },
-]
-const menuParentByView = Object.fromEntries(PROJECT_PAGES.map((page) => [
-  page.key, MENU_GROUPS.find((group) => group.label === page.group)?.key,
-])) as Partial<Record<MenuKey, string>>
-const menuItem = (page: typeof PROJECT_PAGES[number]) => ({ key: page.key, icon: PAGE_ICONS[page.key], label: page.label })
-const menuItems = [
-  ...PROJECT_PAGES.filter((page) => page.group === '创作').map(menuItem),
-  ...MENU_GROUPS.map((group) => ({ ...group, children: PROJECT_PAGES.filter((page) => page.group === group.label).map(menuItem) })),
-]
+
+const menuItems = PROJECT_HUBS.map((hub) => ({
+  key: hub.key,
+  icon: HUB_ICONS[hub.key],
+  label: hub.label,
+}))
 
 function AiPanelColumn({ aiCollapsed, setAiCollapsed }: { aiCollapsed: boolean; setAiCollapsed: (v: boolean) => void }) {
   const { projectId } = useParams<{ projectId: string }>()
@@ -157,13 +154,12 @@ function ProjectWorkspace() {
   const navigate = (path: string) => confirmPageNavigation(() => routerNavigate(path))
   const projectQuery = useProject(projectId)
   const requestedView = searchParams.get('view') as MenuKey | null
-  const activeKey: MenuKey = requestedView && requestedView in PAGE_TITLES ? requestedView : 'writer'
-  const [openGroups, setOpenGroups] = useState<string[]>([])
-
-  useEffect(() => {
-    const parent = menuParentByView[activeKey]
-    if (parent) setOpenGroups((current) => current.includes(parent) ? current : [...current, parent])
-  }, [activeKey])
+  const activeKey: MenuKey = requestedView && requestedView in PAGE_BY_KEY ? requestedView : 'writer'
+  const activePage = PAGE_BY_KEY[activeKey]
+  const activeHub: ProjectHubKey = activePage.hub
+  const hubPages = PAGES_BY_HUB[activeHub]
+  const lastViewByHubRef = useRef<Partial<Record<ProjectHubKey, MenuKey>>>({})
+  lastViewByHubRef.current[activeHub] = activeKey
 
   useEffect(() => {
     if (searchParams.get('assistant') !== 'open') return
@@ -182,6 +178,12 @@ function ProjectWorkspace() {
       setSearchParams(next, { replace: false })
     })
   }, [activeKey, searchParams, setSearchParams])
+
+  const selectHub = useCallback((hubKey: ProjectHubKey) => {
+    const pages = PAGES_BY_HUB[hubKey]
+    const target = lastViewByHubRef.current[hubKey] || pages[0]?.key || 'writer'
+    selectView(target)
+  }, [selectView])
 
   useEffect(() => {
     const collapseForCompactWorkspace = () => {
@@ -227,7 +229,7 @@ function ProjectWorkspace() {
       {projectId && <CatalogingRefreshBridge projectId={projectId} />}
       <Layout className="project-workspace">
         <Sider
-          width={208}
+          width={184}
           collapsedWidth={58}
           collapsible
           collapsed={sidebarCollapsed}
@@ -252,11 +254,9 @@ function ProjectWorkspace() {
           <Menu
             mode="inline"
             inlineCollapsed={sidebarCollapsed}
-            selectedKeys={[activeKey]}
-            openKeys={sidebarCollapsed ? undefined : openGroups}
-            onOpenChange={setOpenGroups}
+            selectedKeys={[activeHub]}
             onClick={({ key }) => {
-              if (key in PAGE_TITLES) selectView(key as MenuKey)
+              if (key in PAGES_BY_HUB) selectHub(key as ProjectHubKey)
             }}
             items={menuItems}
             className="project-workspace-menu"
@@ -289,7 +289,7 @@ function ProjectWorkspace() {
                 {projectTitle || '未命名作品'}
               </Button>
               <span className="project-workspace-separator" aria-hidden="true">/</span>
-              <span className="project-workspace-view-title">{PAGE_TITLES[activeKey]}</span>
+              <span className="project-workspace-view-title">{activePage.title}</span>
             </nav>
             <div className="project-workspace-actions">
               <PageNavigation />
@@ -304,20 +304,33 @@ function ProjectWorkspace() {
                 />
               </Tooltip>
               <ThemeSwitcher />
-              <Tooltip title={aiCollapsed ? '展开 AI 助手' : '收起 AI 助手'}>
+              <Tooltip title={aiCollapsed ? '展开项目助手' : '收起项目助手'}>
                 <Button
                   type={aiCollapsed ? 'default' : 'primary'}
                   size="small"
-                icon={<RobotOutlined />}
-                onClick={() => setAiCollapsed(!aiCollapsed)}
-                aria-expanded={!aiCollapsed}
-                aria-label={aiCollapsed ? '展开项目助手' : '收起项目助手'}
-              >
+                  icon={<RobotOutlined />}
+                  onClick={() => setAiCollapsed(!aiCollapsed)}
+                  aria-expanded={!aiCollapsed}
+                  aria-label={aiCollapsed ? '展开项目助手' : '收起项目助手'}
+                >
                   项目助手
                 </Button>
               </Tooltip>
             </div>
           </header>
+          {hubPages.length > 1 && (
+            <div className="project-workspace-subtabs">
+              <Tabs
+                size="small"
+                activeKey={activeKey}
+                onChange={(key) => selectView(key as MenuKey)}
+                items={hubPages.map((page) => ({
+                  key: page.key,
+                  label: page.label,
+                }))}
+              />
+            </div>
+          )}
           <div className="project-workspace-main">
             <Content className="project-workspace-content">
               {projectQuery.isError && (
@@ -328,7 +341,7 @@ function ProjectWorkspace() {
                 />
               )}
               {tabRenderers && (
-                <Suspense fallback={<div className="project-workspace-loading" role="status"><Spin /><span>正在打开{PAGE_TITLES[activeKey]}...</span></div>}>
+                <Suspense fallback={<div className="project-workspace-loading" role="status"><Spin /><span>正在打开{activePage.title}...</span></div>}>
                   <TabCache activeKey={activeKey} tabs={tabRenderers} />
                 </Suspense>
               )}

@@ -13,9 +13,7 @@ const ProjectWorkspace = lazy(() => import('./pages/ProjectWorkspace'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 const AboutPage = lazy(() => import('./pages/AboutPage'))
 const GettingStartedPage = lazy(() => import('./pages/GettingStartedPage'))
-const ExternalAgentPage = lazy(() => import('./pages/ExternalAgentPage'))
 const GuiPage = lazy(() => import('./pages/GuiPage'))
-const ModelCenterPage = lazy(() => import('./pages/ModelCenterPage'))
 const RecycleBinPage = lazy(() => import('./pages/RecycleBinPage'))
 
 const { Content } = Layout
@@ -97,28 +95,6 @@ function WildcardRedirect() {
   return null
 }
 
-/** The creation workbench is now an inline editor in the AI assistant. */
-function NovelCreationRedirect() {
-  const location = useLocation()
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    const source = new URLSearchParams(location.search)
-    const target = new URLSearchParams()
-    const session = source.get('session') || source.get('creationSession')
-    const conversation = source.get('conversation')
-    const artifact = source.get('stage') || source.get('artifact')
-    const importId = source.get('import')
-    if (session) target.set('creationSession', session)
-    if (conversation) target.set('conversation', conversation)
-    if (artifact) target.set('artifact', artifact)
-    if (importId) target.set('import', importId)
-    navigate(`/gui${target.size ? `?${target.toString()}` : ''}`, { replace: true })
-  }, [location.search, navigate])
-
-  return <LoadingScreen />
-}
-
 /** Global error banner — renders store errors as a dismissible alert. */
 function GlobalErrorBanner() {
   const error = useAppStore((s) => s.error)
@@ -154,14 +130,11 @@ function App() {
             <Routes>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/dashboard" element={<DashboardPage />} />
-              <Route path="/novel-creation" element={<NovelCreationRedirect />} />
               <Route path="/project/:projectId/*" element={<ProjectWorkspaceRoute />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/about" element={<AboutPage />} />
               <Route path="/getting-started" element={<GettingStartedPage />} />
-              <Route path="/external-agent" element={<ExternalAgentPage />} />
               <Route path="/gui" element={<GuiPage />} />
-              <Route path="/models" element={<ModelCenterPage />} />
               <Route path="/recycle-bin" element={<RecycleBinPage />} />
               <Route path="*" element={<WildcardRedirect />} />
             </Routes>

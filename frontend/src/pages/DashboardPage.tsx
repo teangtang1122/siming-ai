@@ -228,7 +228,7 @@ function DashboardPage() {
   }, [searchParams, setSearchParams])
 
   const openNovelCreation = () => {
-    navigate('/novel-creation')
+    navigate('/gui')
   }
 
   const deleteCreationDraft = async (sessionId: string) => {
@@ -480,8 +480,8 @@ function DashboardPage() {
                 role="link"
                 tabIndex={0}
                 aria-label={`继续立项：${draft.draft?.concepts?.[0]?.title || draft.draft?.form?.brief?.slice(0, 28) || '未命名立项'}`}
-                onClick={() => navigate(`/novel-creation?session=${draft.id}`)}
-                onKeyDown={(event) => openFromKeyboard(event, () => navigate(`/novel-creation?session=${draft.id}`))}
+                onClick={() => navigate(`/gui?creationSession=${draft.id}`)}
+                onKeyDown={(event) => openFromKeyboard(event, () => navigate(`/gui?creationSession=${draft.id}`))}
                 title={draft.draft?.concepts?.[0]?.title || draft.draft?.form?.brief?.slice(0, 28) || '未命名立项'}
                 extra={(
                   <Button
